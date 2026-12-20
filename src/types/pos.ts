@@ -11,6 +11,7 @@ export const ROLE_LABELS: Record<UserRole, string> = {
 };
 
 export type PaperWidth = '58' | '80';
+export type PrintMode = 'airprint' | 'lan_bridge';
 
 export interface RestaurantSettings {
   name: string;
@@ -21,6 +22,11 @@ export interface RestaurantSettings {
   qrCodeUrl?: string;
   thankYouNote: string;
   paperWidth: PaperWidth;
+  printerIp?: string;
+  printerPort?: number;
+  printerMac?: string;
+  printerMode?: PrintMode;
+  printerAutoCut?: boolean;
   surchargePercent: number;
   currency: string;
   updatedAt: string;

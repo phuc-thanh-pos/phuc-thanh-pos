@@ -25,12 +25,13 @@ import {
   type MenuItem,
   type PaperWidth,
   type POSBackupData,
+  type PrintMode,
   type TableInfo,
   type UserRole,
 } from '../types/pos';
 import { compressImageFile, formatDateTimeVN, formatVND, makeId } from '../utils/format';
 
-type AdminTab = 'shop' | 'menu' | 'tables' | 'staff' | 'logs' | 'system';
+type AdminTab = 'shop' | 'printer' | 'menu' | 'tables' | 'staff' | 'logs' | 'system';
 
 export const AdminView: React.FC = () => {
   const {
@@ -39,6 +40,7 @@ export const AdminView: React.FC = () => {
     menuItems,
     tables,
     staffUsers,
+    orders,
     auditLogs,
     saveSettings,
     upsertMenuItem,
@@ -55,9 +57,16 @@ export const AdminView: React.FC = () => {
     exportBackupJSON,
     importBackupJSON,
     seedSampleBillsForReport,
+    clearSampleBills,
     resetDemoData,
     pushToast,
   } = usePOS();
+
+  const sampleBillsCount = orders.filter(
+    (o) => o.id.startsWith('ord_demo_') || o.code.startsWith('PTDEMO-'),
+  ).length;
+  const [showConfirmClearSamples, setShowConfirmClearSamples] = useState(false);
+  const [clearingSamples, setClearingSamples] = useState(false);
 
   const [tab, setTab] = useState<AdminTab>('shop');
 
@@ -106,6 +115,68 @@ export const AdminView: React.FC = () => {
   const { config: currentFb, isCustom } = getActiveFirebaseConfig();
   const [customFbJson, setCustomFbJson] = useState(() => JSON.stringify(currentFb, null, 2));
   const restoreInputRef = useRef<HTMLInputElement>(null);
+
+  const handleTestKitchenPrint = () => {
+    const nowIso = new Date().toISOString();
+    const testBatch = {
+      id: 'test-kitchen-batch',
+      batchNumber: 1,
+      type: 'new' as const,
+      sentAt: nowIso,
+      staffName: currentUser?.displayName || 'Admin',
+      items: [
+        {
+          id: 'tk1',
+          menuItemId: 'm1',
+          name: 'Lẩu gà lá é (250K)',
+          categoryId: 'lau-ga-la-e',
+          quantity: 1,
+          unitPrice: 250000,
+          note: 'Ít cay, thêm lá é',
+          done: false,
+          cancelled: false,
+        },
+        {
+          id: 'tk2',
+          menuItemId: 'm3',
+          name: 'Bò tảng tiêu đen',
+          categoryId: 'bo-nuong',
+          quantity: 1,
+          unitPrice: 109000,
+          note: 'Nướng tái vừa',
+          done: false,
+          cancelled: false,
+        },
+      ],
+    };
+    triggerPrint({
+      kind: 'kitchen_batch',
+      isTest: true,
+      paperWidthOverride: shopForm.paperWidth,
+      settingsOverride: shopForm,
+      printedAt: nowIso,
+      batch: testBatch,
+      order: {
+        id: 'test-kitchen-order',
+        code: 'BEP-TEST',
+        tableId: 'test-table',
+        tableName: 'Bàn thử bếp',
+        status: 'open',
+        guestCount: 4,
+        note: 'Ra món nhanh giúp bàn khách',
+        staffName: currentUser?.displayName || 'Admin',
+        discountType: 'percent',
+        discountValue: 0,
+        surchargePercent: 0,
+        surchargeAmount: 0,
+        subtotal: 359000,
+        total: 359000,
+        createdAt: nowIso,
+        payments: [],
+        batches: [testBatch],
+      },
+    });
+  };
 
   const handleTestPrint = () => {
     const nowIso = new Date().toISOString();
@@ -302,6 +373,7 @@ export const AdminView: React.FC = () => {
         {(
           [
             { k: 'shop', l: 'Thông tin quán', icon: Store },
+            { k: 'printer', l: 'Máy in', icon: Printer },
             { k: 'menu', l: 'Menu', icon: UtensilsCrossed },
             { k: 'tables', l: 'Bàn', icon: Table2 },
             { k: 'staff', l: 'Nhân viên', icon: Users },
@@ -492,6 +564,159 @@ export const AdminView: React.FC = () => {
           <p className="text-xs text-stone-500">
             Mẹo: Dùng nút <strong>In thử máy in</strong> để kiểm tra kết nối Bluetooth/Wi-Fi/USB, căn lề chữ và mã QR trước khi mở ca bán.
           </p>
+        </div>
+      )}
+
+      {/* TAB MỚI: CÀI ĐẶT MÁY IN (LAN 80mm / 58mm & AIRPRINT) */}
+      {tab === 'printer' && (
+        <div className="max-w-3xl space-y-4">
+          <div className="rounded-2xl bg-white border border-stone-200 p-5 space-y-4">
+            <div className="flex items-center gap-2 font-extrabold text-lg text-stone-900">
+              <Printer className="w-5 h-5 text-[#9B1C1C]" />
+              Cài đặt Máy in hóa đơn &amp; Phiếu bếp
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-stone-600 mb-1">
+                  Chế độ in mặc định
+                </label>
+                <select
+                  value={shopForm.printerMode || 'airprint'}
+                  onChange={(e) =>
+                    setShopForm({ ...shopForm, printerMode: e.target.value as PrintMode })
+                  }
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-stone-300 bg-white font-semibold"
+                >
+                  <option value="airprint">AirPrint / Trình duyệt</option>
+                  <option value="lan_bridge">App in trung gian LAN (mở rộng sau)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-stone-600 mb-1">
+                  Khổ giấy nhiệt
+                </label>
+                <select
+                  value={shopForm.paperWidth}
+                  onChange={(e) =>
+                    setShopForm({ ...shopForm, paperWidth: e.target.value as PaperWidth })
+                  }
+                  className="w-full min-h-[44px] px-3 rounded-xl border border-stone-300 bg-white font-semibold"
+                >
+                  <option value="80">Khổ 80mm (Chuẩn máy in LAN)</option>
+                  <option value="58">Khổ 58mm (Máy in nhỏ)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid sm:grid-cols-3 gap-4">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-bold text-stone-600 mb-1">
+                  Địa chỉ IP máy in (LAN)
+                </label>
+                <input
+                  type="text"
+                  value={shopForm.printerIp ?? '192.168.1.11'}
+                  onChange={(e) => setShopForm({ ...shopForm, printerIp: e.target.value.trim() })}
+                  placeholder="192.168.1.11"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-stone-300 font-mono text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-stone-600 mb-1">
+                  Cổng (Port)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={shopForm.printerPort ?? 9100}
+                  onChange={(e) =>
+                    setShopForm({
+                      ...shopForm,
+                      printerPort: Number(e.target.value) || 9100,
+                    })
+                  }
+                  placeholder="9100"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-stone-300 font-mono text-sm tabular-nums"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-stone-600 mb-1">
+                Địa chỉ MAC máy in (ghi chú nhận diện)
+              </label>
+              <input
+                type="text"
+                value={shopForm.printerMac ?? '00-47-50-2E-08-D3'}
+                onChange={(e) => setShopForm({ ...shopForm, printerMac: e.target.value.trim() })}
+                placeholder="00-47-50-2E-08-D3"
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-stone-300 font-mono text-sm"
+              />
+            </div>
+
+            <label className="flex items-center gap-2.5 text-sm font-semibold text-stone-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={shopForm.printerAutoCut !== false}
+                onChange={(e) => setShopForm({ ...shopForm, printerAutoCut: e.target.checked })}
+                className="w-4 h-4 accent-[#9B1C1C]"
+              />
+              Chừa thêm đoạn giấy cuối bill để máy cắt tự động gọn gàng
+            </label>
+
+            <div className="flex flex-wrap gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() =>
+                  saveSettings({
+                    ...shopForm,
+                    printerIp: shopForm.printerIp?.trim() || '192.168.1.11',
+                    printerPort: shopForm.printerPort || 9100,
+                    printerMac: shopForm.printerMac?.trim() || '00-47-50-2E-08-D3',
+                    printerMode: shopForm.printerMode || 'airprint',
+                    printerAutoCut: shopForm.printerAutoCut !== false,
+                  })
+                }
+                className="min-h-[48px] px-6 rounded-xl bg-[#9B1C1C] hover:bg-[#7F1D1D] text-white font-bold inline-flex items-center gap-2 cursor-pointer"
+              >
+                <Save className="w-4 h-4" />
+                Lưu cài đặt máy in
+              </button>
+              <button
+                type="button"
+                onClick={handleTestPrint}
+                className="min-h-[48px] px-5 rounded-xl bg-amber-400 hover:bg-amber-300 text-red-950 font-bold inline-flex items-center gap-2 cursor-pointer"
+              >
+                <Printer className="w-4 h-4" />
+                In thử hóa đơn ({shopForm.paperWidth}mm)
+              </button>
+              <button
+                type="button"
+                onClick={handleTestKitchenPrint}
+                className="min-h-[48px] px-5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-900 font-bold inline-flex items-center gap-2 cursor-pointer"
+              >
+                <Printer className="w-4 h-4" />
+                In thử phiếu bếp ({shopForm.paperWidth}mm)
+              </button>
+            </div>
+          </div>
+
+          <div className="rounded-2xl bg-amber-50/70 border border-amber-200 p-4 text-xs sm:text-sm text-amber-950 space-y-2 leading-relaxed">
+            <div className="font-extrabold text-stone-900">Thông số mạng LAN đang lưu:</div>
+            <div className="font-mono text-xs bg-white/80 rounded-xl p-3 border border-amber-200/80 space-y-0.5">
+              <div>IP: <strong>{shopForm.printerIp || '192.168.1.11'}</strong> · Port: <strong>{shopForm.printerPort || 9100}</strong></div>
+              <div>Netmask: 255.255.255.0 · Gateway: 192.168.1.1</div>
+              <div>MAC: {shopForm.printerMac || '00-47-50-2E-08-D3'}</div>
+            </div>
+            <p>
+              <strong>Mẹo in qua AirPrint trên iPhone / iPad:</strong> App đã cấu hình sẵn lề bằng 0 và chữ đậm chuẩn khổ 80mm/58mm. Khi hộp thoại in mở ra, nếu thấy dòng tiêu đề/chân trang thì tắt <em>Headers &amp; Footers</em> và giữ tỷ lệ <em>100%</em>.
+            </p>
+            <p className="text-amber-900/90">
+              <strong>Lưu ý thực tế với máy in LAN cổng 9100:</strong> iPhone/iPad không in trực tiếp tới cổng thô <code>9100</code> bằng Safari nếu máy in không có sẵn chứng chỉ AirPrint. Nếu iPhone không thấy máy in trong danh sách AirPrint, bạn có thể dùng 1 máy tính/hộp chia sẻ AirPrint trong quán hoặc app in trung gian (như RawBT trên Android).
+            </p>
+          </div>
         </div>
       )}
 
@@ -973,10 +1198,20 @@ export const AdminView: React.FC = () => {
               <button
                 type="button"
                 onClick={seedSampleBillsForReport}
-                className="min-h-[44px] px-4 rounded-xl bg-amber-400 text-red-950 text-sm font-bold cursor-pointer"
+                className="min-h-[44px] px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-red-950 text-sm font-bold cursor-pointer"
               >
                 Tạo bill mẫu (xem thử báo cáo)
               </button>
+              {sampleBillsCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowConfirmClearSamples(true)}
+                  className="min-h-[44px] px-4 rounded-xl bg-[#9B1C1C] hover:bg-[#7F1D1D] text-white text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  Xóa {sampleBillsCount} bill mẫu
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -988,6 +1223,35 @@ export const AdminView: React.FC = () => {
                 Đặt lại mặc định
               </button>
             </div>
+            {showConfirmClearSamples && (
+              <div className="rounded-xl bg-red-50 border border-red-200 p-4 flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm text-red-900">
+                  Xóa sạch <strong>{sampleBillsCount} bill mẫu</strong> (mã <code>PTDEMO-...</code>)? Tất cả bill thật của quán được <strong>giữ nguyên</strong>.
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmClearSamples(false)}
+                    className="min-h-[38px] px-3.5 rounded-lg bg-white border border-stone-300 text-stone-700 text-xs font-bold cursor-pointer"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="button"
+                    disabled={clearingSamples}
+                    onClick={async () => {
+                      setClearingSamples(true);
+                      await clearSampleBills();
+                      setClearingSamples(false);
+                      setShowConfirmClearSamples(false);
+                    }}
+                    className="min-h-[38px] px-4 rounded-lg bg-[#9B1C1C] hover:bg-[#7F1D1D] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+                  >
+                    {clearingSamples ? 'Đang xóa...' : 'Xác nhận xóa bill mẫu'}
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div className="pt-3 border-t border-stone-200 space-y-2">
               <div className="text-sm font-bold text-stone-900">

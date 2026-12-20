@@ -9,6 +9,8 @@ export const LoginView: React.FC = () => {
     settings,
     syncMode,
     firebaseUser,
+    cloudAnonDisabled,
+    retryAutoCloudSync,
     loginWithPassword,
     loginWithPin,
     resetAdminToDefault,
@@ -124,21 +126,65 @@ export const LoginView: React.FC = () => {
               <span className="text-amber-100/90">
                 Chế độ dữ liệu:{' '}
                 <strong className="text-amber-300">
-                  {syncMode === 'firebase' ? 'Firebase Cloud (Realtime)' : 'Demo LocalStorage'}
+                  {syncMode === 'firebase'
+                    ? firebaseUser?.isAnonymous
+                      ? 'Firebase Cloud (Tự động chung)'
+                      : 'Firebase Cloud (Google Chủ quán)'
+                    : 'Demo LocalStorage'}
                 </strong>
               </span>
             </div>
 
-            {syncMode === 'firebase' && firebaseUser ? (
-              <div className="flex items-center justify-between gap-2 rounded-xl bg-black/20 px-3 py-2 text-xs">
-                <span className="truncate text-amber-100">{firebaseUser.email}</span>
+            {cloudAnonDisabled && syncMode !== 'firebase' && (
+              <div className="rounded-xl bg-amber-400/20 border border-amber-300/50 p-3 text-xs text-amber-100 leading-relaxed space-y-2">
+                <div>
+                  <strong>Cần bật 1 công tắc để tự đồng bộ chung:</strong> Vào{' '}
+                  <em>Firebase Console → Authentication → Sign-in method → Anonymous → Bật (Enable) → Save</em>.
+                </div>
                 <button
                   type="button"
-                  onClick={disconnectFirebase}
-                  className="text-amber-300 hover:text-amber-200 font-semibold whitespace-nowrap cursor-pointer"
+                  disabled={busy}
+                  onClick={async () => {
+                    setError('');
+                    setBusy(true);
+                    const res = await retryAutoCloudSync();
+                    setBusy(false);
+                    if (!res.ok) setError(res.error || 'Chưa kết nối được.');
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-red-950 font-bold cursor-pointer disabled:opacity-60"
                 >
-                  Ngắt kết nối
+                  Thử kết nối tự động lại
                 </button>
+              </div>
+            )}
+
+            {syncMode === 'firebase' && firebaseUser ? (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 rounded-xl bg-black/20 px-3 py-2 text-xs">
+                  <span className="truncate text-amber-100">
+                    {firebaseUser.isAnonymous
+                      ? 'Đã đồng bộ chung realtime mọi máy của quán'
+                      : firebaseUser.email}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={disconnectFirebase}
+                    className="text-amber-300 hover:text-amber-200 font-semibold whitespace-nowrap cursor-pointer"
+                  >
+                    Ngắt
+                  </button>
+                </div>
+                {firebaseUser.isAnonymous && (
+                  <button
+                    type="button"
+                    onClick={handleConnectCloud}
+                    disabled={busy}
+                    className="w-full min-h-[38px] rounded-xl bg-white/10 hover:bg-white/20 border border-amber-300/30 text-amber-100 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Cloud className="w-3.5 h-3.5" />
+                    Chủ quán đăng nhập Google (xóa bill mẫu / toàn quyền)
+                  </button>
+                )}
               </div>
             ) : (
               <button

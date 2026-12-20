@@ -15,6 +15,7 @@ import {
 } from 'firebase/firestore';
 import {
   onAuthStateChanged,
+  signInAnonymously,
   signInWithPopup,
   signOut as firebaseSignOut,
   type User as FirebaseUser,
@@ -109,6 +110,8 @@ interface POSContextValue {
   logoutStaff: () => void;
 
   // Kết nối Firebase Cloud
+  cloudAnonDisabled: boolean;
+  retryAutoCloudSync: () => Promise<{ ok: boolean; error?: string }>;
   connectFirebaseGoogle: () => Promise<{ ok: boolean; error?: string }>;
   disconnectFirebase: () => Promise<void>;
 
@@ -196,6 +199,7 @@ interface POSContextValue {
   exportBackupJSON: () => POSBackupData;
   importBackupJSON: (data: POSBackupData) => Promise<{ ok: boolean; error?: string }>;
   seedSampleBillsForReport: () => Promise<void>;
+  clearSampleBills: () => Promise<number>;
   resetDemoData: () => Promise<void>;
 }
 
@@ -237,6 +241,8 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [ready, setReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [syncMode, setSyncMode] = useState<SyncMode>('demo');
+  const [cloudAnonDisabled, setCloudAnonDisabled] = useState(false);
+  const skipAutoAnonRef = useRef(false);
   const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
   const [soundEnabled, setSoundEnabledState] = useState<boolean>(() => {
     try {
@@ -491,14 +497,28 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [syncMode, wsPath],
   );
 
-  // Theo dõi trạng thái Firebase Auth (Google) và gắn onSnapshot khi đã đăng nhập
+  // Theo dõi trạng thái Firebase Auth (tự động kết nối ẩn danh cho mọi máy của quán, vẫn hỗ trợ Google chủ quán)
   useEffect(() => {
     const unsubAuth = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
       if (!user) {
+        if (!skipAutoAnonRef.current) {
+          try {
+            await signInAnonymously(auth);
+            setCloudAnonDisabled(false);
+            return;
+          } catch (err) {
+            const code = (err as { code?: string })?.code || '';
+            if (code === 'auth/admin-restricted-operation' || code === 'auth/operation-not-allowed') {
+              setCloudAnonDisabled(true);
+            }
+            console.warn('Chưa bật đăng nhập ẩn danh trên Firebase, tạm dùng Demo:', err);
+          }
+        }
         setSyncMode('demo');
         return;
       }
+      setCloudAnonDisabled(false);
       try {
         // Đảm bảo workspace root tồn tại trước khi lắng nghe dữ liệu
         const wsRef = doc(db, 'workspaces', WORKSPACE_ID);
@@ -825,10 +845,33 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, []);
 
+  const retryAutoCloudSync = useCallback(async () => {
+    skipAutoAnonRef.current = false;
+    try {
+      await signInAnonymously(auth);
+      setCloudAnonDisabled(false);
+      pushToast('Đã tự động kết nối kho dữ liệu chung Firebase Cloud!', 'success');
+      return { ok: true };
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/admin-restricted-operation' || code === 'auth/operation-not-allowed') {
+        setCloudAnonDisabled(true);
+        return {
+          ok: false,
+          error: 'Chưa bật mục Anonymous trong Firebase Console → Authentication → Sign-in method.',
+        };
+      }
+      const msg = err instanceof Error ? err.message : 'Không thể tự động kết nối Firebase.';
+      return { ok: false, error: msg };
+    }
+  }, [pushToast]);
+
   const connectFirebaseGoogle = useCallback(async () => {
+    skipAutoAnonRef.current = false;
     try {
       await signInWithPopup(auth, googleProvider);
-      pushToast('Đã kết nối đồng bộ Firebase Cloud realtime.', 'success');
+      setCloudAnonDisabled(false);
+      pushToast('Đã kết nối đồng bộ Firebase Cloud bằng tài khoản Google chủ quán.', 'success');
       return { ok: true };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Không thể đăng nhập Google.';
@@ -837,18 +880,22 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [pushToast]);
 
   const disconnectFirebase = useCallback(async () => {
+    skipAutoAnonRef.current = true;
     await firebaseSignOut(auth);
     setSyncMode('demo');
     pushToast('Đã chuyển về chế độ lưu nội bộ (Demo).', 'info');
   }, [pushToast]);
 
-  // In phiếu bằng window.print() qua Portal trực tiếp trên document.body
+  // In phiếu bằng window.print() qua Portal trực tiếp trên document.body (chuẩn AirPrint 80mm / 58mm)
   const triggerPrint = useCallback((payload: PrintPayload) => {
     setPrintPayload(payload);
+    const width = payload.paperWidthOverride || payload.settingsOverride?.paperWidth || stateRef.current.settings.paperWidth || '80';
     document.body.dataset.printMode = 'receipt';
+    document.body.dataset.paperWidth = width;
 
     const cleanup = () => {
       delete document.body.dataset.printMode;
+      delete document.body.dataset.paperWidth;
       setPrintPayload(null);
       window.removeEventListener('afterprint', cleanup);
     };
@@ -857,12 +904,12 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const runPrint = () => {
       window.print();
-      // Dự phòng cho một số trình duyệt di động không bắn sự kiện afterprint
+      // Dự phòng cho một số trình duyệt di động (iOS Safari) không bắn sự kiện afterprint
       window.setTimeout(() => {
         if (document.body.dataset.printMode === 'receipt') {
           cleanup();
         }
-      }, 2000);
+      }, 2500);
     };
 
     window.requestAnimationFrame(() => {
@@ -899,6 +946,7 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const clearPrintPayload = useCallback(() => {
     delete document.body.dataset.printMode;
+    delete document.body.dataset.paperWidth;
     setPrintPayload(null);
   }, []);
 
@@ -2080,6 +2128,39 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     pushToast(`Đã tạo ${samples.length} hóa đơn mẫu để xem thử báo cáo.`, 'success');
   }, [commitLocal, writeCloudDoc, pushToast]);
 
+  // Xóa sạch toàn bộ hóa đơn mẫu (id ord_demo_* hoặc mã PTDEMO-*), giữ nguyên bill thật của quán
+  const clearSampleBills = useCallback(async (): Promise<number> => {
+    const isSample = (o: Order) => o.id.startsWith('ord_demo_') || o.code.startsWith('PTDEMO-');
+    const samplesToDelete = stateRef.current.orders.filter(isSample);
+    if (samplesToDelete.length === 0) {
+      pushToast('Hiện không có bill mẫu nào để xóa.', 'info');
+      return 0;
+    }
+    const remaining = stateRef.current.orders.filter((o) => !isSample(o));
+    commitLocal({ orders: remaining });
+
+    if (syncMode === 'firebase' && auth.currentUser) {
+      try {
+        const CHUNK_SIZE = 400;
+        for (let i = 0; i < samplesToDelete.length; i += CHUNK_SIZE) {
+          const batch = writeBatch(db);
+          for (const o of samplesToDelete.slice(i, i + CHUNK_SIZE)) {
+            batch.delete(doc(db, wsPath('orders'), o.id));
+          }
+          await batch.commit();
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, wsPath('orders'));
+        pushToast('Đã xóa bill mẫu trên máy nhưng chưa xóa hết trên Firebase.', 'warning');
+        return samplesToDelete.length;
+      }
+    }
+
+    await recordAudit('Xóa bill mẫu', `${samplesToDelete.length} hóa đơn mẫu`);
+    pushToast(`Đã xóa sạch ${samplesToDelete.length} hóa đơn mẫu (giữ nguyên bill thật).`, 'success');
+    return samplesToDelete.length;
+  }, [commitLocal, syncMode, wsPath, recordAudit, pushToast]);
+
   const resetDemoData = useCallback(async () => {
     const users = await createDefaultStaffUsers();
     const fresh: PersistedState = {
@@ -2122,6 +2203,8 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       changeOwnPassword,
       resetAdminToDefault,
       logoutStaff,
+      cloudAnonDisabled,
+      retryAutoCloudSync,
       connectFirebaseGoogle,
       disconnectFirebase,
       toasts,
@@ -2160,6 +2243,7 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       exportBackupJSON,
       importBackupJSON,
       seedSampleBillsForReport,
+      clearSampleBills,
       resetDemoData,
     }),
     [
@@ -2184,6 +2268,8 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       changeOwnPassword,
       resetAdminToDefault,
       logoutStaff,
+      cloudAnonDisabled,
+      retryAutoCloudSync,
       connectFirebaseGoogle,
       disconnectFirebase,
       toasts,
@@ -2222,6 +2308,7 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       exportBackupJSON,
       importBackupJSON,
       seedSampleBillsForReport,
+      clearSampleBills,
       resetDemoData,
     ],
   );

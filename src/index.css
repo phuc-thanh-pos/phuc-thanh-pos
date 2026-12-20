@@ -62,14 +62,40 @@ body {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
 
-/* CSS in nhiệt tối ưu cho máy in khổ 58mm và 80mm */
+/* CSS in nhiệt tối ưu cho AirPrint (iPhone/iPad) & trình duyệt, khổ 80mm và 58mm */
 #print-receipt-root {
   display: none;
 }
 
+@page thermal80 {
+  size: 80mm auto;
+  margin: 0mm;
+}
+
+@page thermal58 {
+  size: 58mm auto;
+  margin: 0mm;
+}
+
 @media print {
   @page {
-    margin: 2mm;
+    margin: 0mm;
+  }
+
+  html,
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body[data-print-mode="receipt"] {
+    width: auto !important;
+    min-height: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
   }
 
   body[data-print-mode="receipt"] > *:not(#print-receipt-root) {
@@ -78,32 +104,57 @@ body {
 
   body[data-print-mode="receipt"] #print-receipt-root {
     display: block !important;
+    position: static !important;
     background: #ffffff !important;
     color: #000000 !important;
-    font-family: "Be Vietnam Pro", Arial, sans-serif !important;
-    font-size: 11px !important;
-    line-height: 1.35 !important;
+    font-family: "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, Arial, sans-serif !important;
+    font-weight: 600 !important;
+    line-height: 1.32 !important;
     margin: 0 auto !important;
-    padding: 0 !important;
-  }
-
-  body[data-print-mode="receipt"] #print-receipt-root.paper-58 {
-    width: 54mm !important;
-    font-size: 10px !important;
+    box-sizing: border-box !important;
+    overflow: visible !important;
+    word-break: break-word !important;
+    font-variant-numeric: tabular-nums !important;
+    page-break-inside: avoid;
+    break-inside: avoid;
   }
 
   body[data-print-mode="receipt"] #print-receipt-root.paper-80 {
-    width: 74mm !important;
+    page: thermal80;
+    width: 72mm !important;
+    max-width: 80mm !important;
+    padding: 2mm 3mm 6mm !important;
     font-size: 12px !important;
   }
 
+  body[data-print-mode="receipt"] #print-receipt-root.paper-58 {
+    page: thermal58;
+    width: 48mm !important;
+    max-width: 58mm !important;
+    padding: 2mm 2mm 6mm !important;
+    font-size: 10px !important;
+  }
+
   body[data-print-mode="receipt"] #print-receipt-root table {
-    width: 100%;
-    border-collapse: collapse;
+    width: 100% !important;
+    border-collapse: collapse !important;
+  }
+
+  body[data-print-mode="receipt"] #print-receipt-root tr,
+  body[data-print-mode="receipt"] #print-receipt-root .print-block {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  body[data-print-mode="receipt"] #print-receipt-root img {
+    display: block !important;
+    max-width: 100% !important;
+    filter: contrast(1.25) grayscale(1);
   }
 
   body[data-print-mode="receipt"] #print-receipt-root .print-cut {
-    page-break-after: always;
+    break-after: page !important;
+    page-break-after: always !important;
   }
 
   body:not([data-print-mode="receipt"]) #print-receipt-root {

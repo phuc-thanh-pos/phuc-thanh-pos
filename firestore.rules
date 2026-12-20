@@ -43,6 +43,11 @@ service cloud.firestore {
       );
     }
 
+    // Cách B: cho phép tất cả thiết bị của quán tự kết nối ẩn danh (Anonymous Auth) vào chung 1 kho phuc_thanh_pos
+    function isWorkspaceMember(workspaceId) {
+      return isWorkspaceOwner(workspaceId) || (isSignedIn() && workspaceId == 'phuc_thanh_pos');
+    }
+
     function isValidWorkspace(data) {
       return data.keys().hasAll(['id', 'name', 'ownerUid', 'ownerEmail', 'createdAt']) &&
         data.keys().hasOnly(['id', 'name', 'ownerUid', 'ownerEmail', 'createdAt']) &&
@@ -62,7 +67,12 @@ service cloud.firestore {
         data.currency is string && data.currency.size() <= 10 &&
         (!('slogan' in data) || (data.slogan is string && data.slogan.size() <= 160)) &&
         (!('thankYouNote' in data) || (data.thankYouNote is string && data.thankYouNote.size() <= 300)) &&
-        (!('surchargePercent' in data) || (data.surchargePercent is number && data.surchargePercent >= 0 && data.surchargePercent <= 100));
+        (!('surchargePercent' in data) || (data.surchargePercent is number && data.surchargePercent >= 0 && data.surchargePercent <= 100)) &&
+        (!('printerIp' in data) || (data.printerIp is string && data.printerIp.size() <= 64)) &&
+        (!('printerPort' in data) || (data.printerPort is number && data.printerPort >= 1 && data.printerPort <= 65535)) &&
+        (!('printerMac' in data) || (data.printerMac is string && data.printerMac.size() <= 32)) &&
+        (!('printerMode' in data) || (data.printerMode in ['airprint', 'lan_bridge'])) &&
+        (!('printerAutoCut' in data) || (data.printerAutoCut is bool));
     }
 
     function isValidStaffUser(data) {
@@ -153,72 +163,72 @@ service cloud.firestore {
     }
 
     match /workspaces/{workspaceId} {
-      allow get: if isValidId(workspaceId) && isVerified() && (isBootstrappedAdmin() || !exists(/databases/$(database)/documents/workspaces/$(workspaceId)) || existing().ownerUid == request.auth.uid);
+      allow get: if isValidId(workspaceId) && (isWorkspaceMember(workspaceId) || (isVerified() && (isBootstrappedAdmin() || !exists(/databases/$(database)/documents/workspaces/$(workspaceId)) || existing().ownerUid == request.auth.uid)));
       allow list: if isVerified() && (isBootstrappedAdmin() || existing().ownerUid == request.auth.uid);
-      allow create: if isValidId(workspaceId) && isVerified() && isValidWorkspace(incoming());
+      allow create: if isValidId(workspaceId) && (isVerified() || (isSignedIn() && workspaceId == 'phuc_thanh_pos')) && isValidWorkspace(incoming());
       allow update: if isValidId(workspaceId) && isWorkspaceOwner(workspaceId) && isValidWorkspace(incoming()) && incoming().ownerUid == existing().ownerUid;
       allow delete: if false;
 
       match /settings/{settingId} {
-        allow get: if isValidId(workspaceId) && isValidId(settingId) && isWorkspaceOwner(workspaceId);
-        allow list: if isWorkspaceOwner(workspaceId);
-        allow create, update: if isValidId(workspaceId) && isValidId(settingId) && isWorkspaceOwner(workspaceId) && isValidSettings(incoming());
+        allow get: if isValidId(workspaceId) && isValidId(settingId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create, update: if isValidId(workspaceId) && isValidId(settingId) && isWorkspaceMember(workspaceId) && isValidSettings(incoming());
         allow delete: if false;
       }
 
       match /staffUsers/{userId} {
-        allow get: if isValidId(workspaceId) && isValidId(userId) && isWorkspaceOwner(workspaceId);
-        allow list: if isWorkspaceOwner(workspaceId);
-        allow create, update: if isValidId(workspaceId) && isValidId(userId) && isWorkspaceOwner(workspaceId) && isValidStaffUser(incoming());
+        allow get: if isValidId(workspaceId) && isValidId(userId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create, update: if isValidId(workspaceId) && isValidId(userId) && isWorkspaceMember(workspaceId) && isValidStaffUser(incoming());
         allow delete: if isValidId(workspaceId) && isValidId(userId) && isBootstrappedAdmin();
       }
 
       match /categories/{categoryId} {
-        allow get: if isValidId(workspaceId) && isValidId(categoryId) && isWorkspaceOwner(workspaceId);
-        allow list: if isWorkspaceOwner(workspaceId);
-        allow create, update: if isValidId(workspaceId) && isValidId(categoryId) && isWorkspaceOwner(workspaceId) && isValidCategory(incoming());
-        allow delete: if isValidId(workspaceId) && isValidId(categoryId) && isWorkspaceOwner(workspaceId);
+        allow get: if isValidId(workspaceId) && isValidId(categoryId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create, update: if isValidId(workspaceId) && isValidId(categoryId) && isWorkspaceMember(workspaceId) && isValidCategory(incoming());
+        allow delete: if isValidId(workspaceId) && isValidId(categoryId) && isWorkspaceMember(workspaceId);
       }
 
       match /menuItems/{itemId} {
-        allow get: if isValidId(workspaceId) && isValidId(itemId) && isWorkspaceOwner(workspaceId);
-        allow list: if isWorkspaceOwner(workspaceId);
-        allow create, update: if isValidId(workspaceId) && isValidId(itemId) && isWorkspaceOwner(workspaceId) && isValidMenuItem(incoming());
-        allow delete: if isValidId(workspaceId) && isValidId(itemId) && isWorkspaceOwner(workspaceId);
+        allow get: if isValidId(workspaceId) && isValidId(itemId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create, update: if isValidId(workspaceId) && isValidId(itemId) && isWorkspaceMember(workspaceId) && isValidMenuItem(incoming());
+        allow delete: if isValidId(workspaceId) && isValidId(itemId) && isWorkspaceMember(workspaceId);
       }
 
       match /tables/{tableId} {
-        allow get: if isValidId(workspaceId) && isValidId(tableId) && isWorkspaceOwner(workspaceId);
-        allow list: if isWorkspaceOwner(workspaceId);
-        allow create, update: if isValidId(workspaceId) && isValidId(tableId) && isWorkspaceOwner(workspaceId) && isValidTable(incoming());
-        allow delete: if isValidId(workspaceId) && isValidId(tableId) && isWorkspaceOwner(workspaceId);
+        allow get: if isValidId(workspaceId) && isValidId(tableId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create, update: if isValidId(workspaceId) && isValidId(tableId) && isWorkspaceMember(workspaceId) && isValidTable(incoming());
+        allow delete: if isValidId(workspaceId) && isValidId(tableId) && isWorkspaceMember(workspaceId);
       }
 
       match /orders/{orderId} {
-        allow get: if isValidId(workspaceId) && isValidId(orderId) && isWorkspaceOwner(workspaceId);
-        allow list: if isWorkspaceOwner(workspaceId);
-        allow create, update: if isValidId(workspaceId) && isValidId(orderId) && isWorkspaceOwner(workspaceId) && isValidOrder(incoming());
-        allow delete: if false;
+        allow get: if isValidId(workspaceId) && isValidId(orderId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create, update: if isValidId(workspaceId) && isValidId(orderId) && isWorkspaceMember(workspaceId) && isValidOrder(incoming());
+        allow delete: if isValidId(workspaceId) && isValidId(orderId) && isWorkspaceOwner(workspaceId) && orderId.matches('^ord_demo_.*') && existing().code.matches('^PTDEMO-.*');
       }
 
       match /kitchenAlerts/{alertId} {
-        allow get: if isValidId(workspaceId) && isValidId(alertId) && isWorkspaceOwner(workspaceId);
-        allow list: if isWorkspaceOwner(workspaceId);
-        allow create, update: if isValidId(workspaceId) && isValidId(alertId) && isWorkspaceOwner(workspaceId) && isValidKitchenAlert(incoming());
-        allow delete: if isValidId(workspaceId) && isValidId(alertId) && isWorkspaceOwner(workspaceId);
+        allow get: if isValidId(workspaceId) && isValidId(alertId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create, update: if isValidId(workspaceId) && isValidId(alertId) && isWorkspaceMember(workspaceId) && isValidKitchenAlert(incoming());
+        allow delete: if isValidId(workspaceId) && isValidId(alertId) && isWorkspaceMember(workspaceId);
       }
 
       match /auditLogs/{logId} {
-        allow get: if isValidId(workspaceId) && isValidId(logId) && isWorkspaceOwner(workspaceId);
-        allow list: if isWorkspaceOwner(workspaceId);
-        allow create: if isValidId(workspaceId) && isValidId(logId) && isWorkspaceOwner(workspaceId) && isValidAuditLog(incoming());
+        allow get: if isValidId(workspaceId) && isValidId(logId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(logId) && isWorkspaceMember(workspaceId) && isValidAuditLog(incoming());
         allow update, delete: if false;
       }
 
       match /shiftCloses/{shiftId} {
-        allow get: if isValidId(workspaceId) && isValidId(shiftId) && isWorkspaceOwner(workspaceId);
-        allow list: if isWorkspaceOwner(workspaceId);
-        allow create: if isValidId(workspaceId) && isValidId(shiftId) && isWorkspaceOwner(workspaceId) && isValidShiftClose(incoming());
+        allow get: if isValidId(workspaceId) && isValidId(shiftId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(shiftId) && isWorkspaceMember(workspaceId) && isValidShiftClose(incoming());
         allow update, delete: if false;
       }
     }
