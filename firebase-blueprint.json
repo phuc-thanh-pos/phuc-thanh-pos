@@ -1,0 +1,199 @@
+{
+  "entities": {
+    "RestaurantSettings": {
+      "title": "RestaurantSettings",
+      "description": "Thông tin cấu hình quán Lẩu Gà Lá É Phúc Thanh hiển thị trên hóa đơn và giao diện.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "slogan": { "type": "string", "maxLength": 160 },
+        "address": { "type": "string", "maxLength": 240 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "logoUrl": { "type": "string", "maxLength": 400000 },
+        "qrCodeUrl": { "type": "string", "maxLength": 400000 },
+        "thankYouNote": { "type": "string", "maxLength": 300 },
+        "paperWidth": { "type": "string", "enum": ["58", "80"] },
+        "surchargePercent": { "type": "number" },
+        "currency": { "type": "string", "maxLength": 10 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["name", "address", "phone", "paperWidth", "currency"]
+    },
+    "StaffUser": {
+      "title": "StaffUser",
+      "description": "Tài khoản nhân viên nội bộ và vai trò phân quyền.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "username": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["admin", "cashier", "waiter", "kitchen"] },
+        "passwordHash": { "type": "string", "maxLength": 128 },
+        "pinHash": { "type": "string", "maxLength": 128 },
+        "active": { "type": "boolean" },
+        "mustChangePassword": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "username", "displayName", "role", "passwordHash", "active"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Nhóm danh mục món ăn trên thực đơn.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "order": { "type": "number" }
+      },
+      "required": ["id", "name", "order"]
+    },
+    "MenuItem": {
+      "title": "MenuItem",
+      "description": "Món ăn trong thực đơn quán.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "categoryId": { "type": "string", "maxLength": 64 },
+        "price": { "type": "number" },
+        "isMarketPrice": { "type": "boolean" },
+        "unitLabel": { "type": "string", "maxLength": 30 },
+        "perPiece": { "type": "boolean" },
+        "comboDetails": { "type": "string", "maxLength": 300 },
+        "outOfStock": { "type": "boolean" },
+        "imageUrl": { "type": "string", "maxLength": 400000 },
+        "order": { "type": "number" }
+      },
+      "required": ["id", "name", "categoryId", "price", "outOfStock", "order"]
+    },
+    "TableInfo": {
+      "title": "TableInfo",
+      "description": "Bàn ăn hoặc khu vực Mang về.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "area": { "type": "string", "maxLength": 60 },
+        "order": { "type": "number" },
+        "status": { "type": "string", "enum": ["empty", "serving", "waiting_kitchen", "provisional_printed"] },
+        "currentOrderId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "name", "order", "status"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Hóa đơn của bàn, chứa các đợt gọi món (batches) và thanh toán.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "code": { "type": "string", "maxLength": 40 },
+        "tableId": { "type": "string", "maxLength": 64 },
+        "tableName": { "type": "string", "maxLength": 60 },
+        "staffName": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "closedAt": { "type": "string", "maxLength": 40 },
+        "guestCount": { "type": "number" },
+        "note": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["open", "paid", "cancelled"] },
+        "provisionalPrintedAt": { "type": "string", "maxLength": 40 },
+        "discountType": { "type": "string", "enum": ["percent", "amount"] },
+        "discountValue": { "type": "number" },
+        "surchargePercent": { "type": "number" },
+        "surchargeAmount": { "type": "number" },
+        "subtotal": { "type": "number" },
+        "total": { "type": "number" },
+        "cancelledItemsCount": { "type": "number" }
+      },
+      "required": ["id", "code", "tableId", "tableName", "staffName", "createdAt", "status", "subtotal", "total"]
+    },
+    "KitchenAlert": {
+      "title": "KitchenAlert",
+      "description": "Thông báo realtime cho bếp khi gọi thêm, sửa hoặc hủy món.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "type": { "type": "string", "enum": ["new_order", "add_on", "edit_item", "cancel_item"] },
+        "tableName": { "type": "string", "maxLength": 60 },
+        "message": { "type": "string", "maxLength": 300 },
+        "reason": { "type": "string", "maxLength": 200 },
+        "staffName": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "acknowledged": { "type": "boolean" }
+      },
+      "required": ["id", "type", "tableName", "message", "staffName", "createdAt", "acknowledged"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Nhật ký chỉnh sửa bill, hủy món, đăng nhập và quản trị.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "actorName": { "type": "string", "maxLength": 80 },
+        "actorRole": { "type": "string", "maxLength": 30 },
+        "action": { "type": "string", "maxLength": 80 },
+        "target": { "type": "string", "maxLength": 120 },
+        "oldValue": { "type": "string", "maxLength": 300 },
+        "newValue": { "type": "string", "maxLength": 300 },
+        "reason": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "actorName", "actorRole", "action", "target", "createdAt"]
+    },
+    "ShiftClose": {
+      "title": "ShiftClose",
+      "description": "Biên bản chốt ca / chốt ngày của thu ngân hoặc admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 64 },
+        "dateKey": { "type": "string", "maxLength": 20 },
+        "staffName": { "type": "string", "maxLength": 80 },
+        "billCount": { "type": "number" },
+        "totalRevenue": { "type": "number" },
+        "cashTotal": { "type": "number" },
+        "transferTotal": { "type": "number" },
+        "cardTotal": { "type": "number" },
+        "note": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "dateKey", "staffName", "billCount", "totalRevenue", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/workspaces/{workspaceId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/RestaurantSettings" },
+      "description": "Cài đặt thông tin quán cho từng không gian làm việc."
+    },
+    "/workspaces/{workspaceId}/staffUsers/{userId}": {
+      "schema": { "$ref": "#/entities/StaffUser" },
+      "description": "Danh sách tài khoản nhân viên nội bộ."
+    },
+    "/workspaces/{workspaceId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Danh mục món ăn."
+    },
+    "/workspaces/{workspaceId}/menuItems/{itemId}": {
+      "schema": { "$ref": "#/entities/MenuItem" },
+      "description": "Thực đơn các món ăn."
+    },
+    "/workspaces/{workspaceId}/tables/{tableId}": {
+      "schema": { "$ref": "#/entities/TableInfo" },
+      "description": "Danh sách bàn và trạng thái bàn."
+    },
+    "/workspaces/{workspaceId}/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Đơn hàng, đợt gọi món và thanh toán."
+    },
+    "/workspaces/{workspaceId}/kitchenAlerts/{alertId}": {
+      "schema": { "$ref": "#/entities/KitchenAlert" },
+      "description": "Thông báo realtime cho bếp."
+    },
+    "/workspaces/{workspaceId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Nhật ký kiểm toán hoạt động."
+    },
+    "/workspaces/{workspaceId}/shiftCloses/{shiftId}": {
+      "schema": { "$ref": "#/entities/ShiftClose" },
+      "description": "Biên bản chốt ca / chốt ngày."
+    }
+  }
+}

@@ -1,0 +1,226 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Safety net: mặc định từ chối toàn bộ đường dẫn không khai báo
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'khoangiengcongnghieptayninh@gmail.com';
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function workspaceExists(workspaceId) {
+      return exists(/databases/$(database)/documents/workspaces/$(workspaceId));
+    }
+
+    function isWorkspaceOwner(workspaceId) {
+      return isVerified() && (
+        isBootstrappedAdmin() ||
+        (workspaceExists(workspaceId) &&
+         get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerUid == request.auth.uid)
+      );
+    }
+
+    function isValidWorkspace(data) {
+      return data.keys().hasAll(['id', 'name', 'ownerUid', 'ownerEmail', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'name', 'ownerUid', 'ownerEmail', 'createdAt']) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 64 &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 120 &&
+        data.ownerUid is string && data.ownerUid == request.auth.uid &&
+        data.ownerEmail is string && data.ownerEmail.size() <= 160 &&
+        data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasAll(['name', 'address', 'phone', 'paperWidth', 'currency']) &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 120 &&
+        data.address is string && data.address.size() <= 240 &&
+        data.phone is string && data.phone.size() <= 40 &&
+        data.paperWidth in ['58', '80'] &&
+        data.currency is string && data.currency.size() <= 10 &&
+        (!('slogan' in data) || (data.slogan is string && data.slogan.size() <= 160)) &&
+        (!('thankYouNote' in data) || (data.thankYouNote is string && data.thankYouNote.size() <= 300)) &&
+        (!('surchargePercent' in data) || (data.surchargePercent is number && data.surchargePercent >= 0 && data.surchargePercent <= 100));
+    }
+
+    function isValidStaffUser(data) {
+      return data.keys().hasAll(['id', 'username', 'displayName', 'role', 'passwordHash', 'active']) &&
+        data.id is string && isValidId(data.id) &&
+        data.username is string && data.username.size() >= 2 && data.username.size() <= 40 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.role in ['admin', 'cashier', 'waiter', 'kitchen', 'password_viewer'] &&
+        data.passwordHash is string && data.passwordHash.size() > 0 && data.passwordHash.size() <= 128 &&
+        data.active is bool &&
+        (!('pinHash' in data) || (data.pinHash is string && data.pinHash.size() <= 128)) &&
+        (!('recoveryPasswordEnc' in data) || (data.recoveryPasswordEnc is string && data.recoveryPasswordEnc.size() <= 256)) &&
+        (!('recoveryPinEnc' in data) || (data.recoveryPinEnc is string && data.recoveryPinEnc.size() <= 256));
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['id', 'name', 'order']) &&
+        data.keys().hasOnly(['id', 'name', 'order']) &&
+        data.id is string && isValidId(data.id) &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 80 &&
+        data.order is number;
+    }
+
+    function isValidMenuItem(data) {
+      return data.keys().hasAll(['id', 'name', 'categoryId', 'price', 'outOfStock', 'order']) &&
+        data.id is string && isValidId(data.id) &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 120 &&
+        data.categoryId is string && data.categoryId.size() <= 64 &&
+        data.price is number && data.price >= 0 &&
+        data.outOfStock is bool &&
+        data.order is number;
+    }
+
+    function isValidTable(data) {
+      return data.keys().hasAll(['id', 'name', 'order', 'status']) &&
+        data.id is string && isValidId(data.id) &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 60 &&
+        data.order is number &&
+        data.status in ['empty', 'serving', 'waiting_kitchen', 'provisional_printed'];
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll(['id', 'code', 'tableId', 'tableName', 'staffName', 'createdAt', 'status', 'subtotal', 'total']) &&
+        data.id is string && isValidId(data.id) &&
+        data.code is string && data.code.size() > 0 && data.code.size() <= 40 &&
+        data.tableId is string && data.tableId.size() <= 64 &&
+        data.tableName is string && data.tableName.size() <= 60 &&
+        data.staffName is string && data.staffName.size() <= 80 &&
+        data.createdAt is string && data.createdAt.size() <= 40 &&
+        data.status in ['open', 'paid', 'cancelled'] &&
+        data.subtotal is number && data.subtotal >= 0 &&
+        data.total is number && data.total >= 0 &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 300)) &&
+        (!('batches' in data) || (data.batches is list && data.batches.size() <= 60)) &&
+        (!('payments' in data) || (data.payments is list && data.payments.size() <= 10));
+    }
+
+    function isValidKitchenAlert(data) {
+      return data.keys().hasAll(['id', 'type', 'tableId', 'tableName', 'message', 'staffName', 'createdAt', 'acknowledged']) &&
+        data.id is string && isValidId(data.id) &&
+        data.type in ['new_order', 'add_on', 'edit_item', 'cancel_item'] &&
+        data.tableId is string && data.tableId.size() <= 64 &&
+        data.tableName is string && data.tableName.size() <= 60 &&
+        data.message is string && data.message.size() <= 300 &&
+        data.staffName is string && data.staffName.size() <= 80 &&
+        data.createdAt is string && data.createdAt.size() <= 40 &&
+        data.acknowledged is bool;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'actorName', 'actorRole', 'action', 'target', 'createdAt']) &&
+        data.id is string && isValidId(data.id) &&
+        data.actorName is string && data.actorName.size() <= 80 &&
+        data.actorRole in ['admin', 'cashier', 'waiter', 'kitchen', 'password_viewer'] &&
+        data.action is string && data.action.size() <= 80 &&
+        data.target is string && data.target.size() <= 120 &&
+        data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidShiftClose(data) {
+      return data.keys().hasAll(['id', 'dateKey', 'staffName', 'billCount', 'totalRevenue', 'createdAt']) &&
+        data.id is string && isValidId(data.id) &&
+        data.dateKey is string && data.dateKey.size() <= 20 &&
+        data.staffName is string && data.staffName.size() <= 80 &&
+        data.billCount is number && data.billCount >= 0 &&
+        data.totalRevenue is number && data.totalRevenue >= 0 &&
+        data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    match /workspaces/{workspaceId} {
+      allow get: if isValidId(workspaceId) && isVerified() && (isBootstrappedAdmin() || !exists(/databases/$(database)/documents/workspaces/$(workspaceId)) || existing().ownerUid == request.auth.uid);
+      allow list: if isVerified() && (isBootstrappedAdmin() || existing().ownerUid == request.auth.uid);
+      allow create: if isValidId(workspaceId) && isVerified() && isValidWorkspace(incoming());
+      allow update: if isValidId(workspaceId) && isWorkspaceOwner(workspaceId) && isValidWorkspace(incoming()) && incoming().ownerUid == existing().ownerUid;
+      allow delete: if false;
+
+      match /settings/{settingId} {
+        allow get: if isValidId(workspaceId) && isValidId(settingId) && isWorkspaceOwner(workspaceId);
+        allow list: if isWorkspaceOwner(workspaceId);
+        allow create, update: if isValidId(workspaceId) && isValidId(settingId) && isWorkspaceOwner(workspaceId) && isValidSettings(incoming());
+        allow delete: if false;
+      }
+
+      match /staffUsers/{userId} {
+        allow get: if isValidId(workspaceId) && isValidId(userId) && isWorkspaceOwner(workspaceId);
+        allow list: if isWorkspaceOwner(workspaceId);
+        allow create, update: if isValidId(workspaceId) && isValidId(userId) && isWorkspaceOwner(workspaceId) && isValidStaffUser(incoming());
+        allow delete: if isValidId(workspaceId) && isValidId(userId) && isBootstrappedAdmin();
+      }
+
+      match /categories/{categoryId} {
+        allow get: if isValidId(workspaceId) && isValidId(categoryId) && isWorkspaceOwner(workspaceId);
+        allow list: if isWorkspaceOwner(workspaceId);
+        allow create, update: if isValidId(workspaceId) && isValidId(categoryId) && isWorkspaceOwner(workspaceId) && isValidCategory(incoming());
+        allow delete: if isValidId(workspaceId) && isValidId(categoryId) && isWorkspaceOwner(workspaceId);
+      }
+
+      match /menuItems/{itemId} {
+        allow get: if isValidId(workspaceId) && isValidId(itemId) && isWorkspaceOwner(workspaceId);
+        allow list: if isWorkspaceOwner(workspaceId);
+        allow create, update: if isValidId(workspaceId) && isValidId(itemId) && isWorkspaceOwner(workspaceId) && isValidMenuItem(incoming());
+        allow delete: if isValidId(workspaceId) && isValidId(itemId) && isWorkspaceOwner(workspaceId);
+      }
+
+      match /tables/{tableId} {
+        allow get: if isValidId(workspaceId) && isValidId(tableId) && isWorkspaceOwner(workspaceId);
+        allow list: if isWorkspaceOwner(workspaceId);
+        allow create, update: if isValidId(workspaceId) && isValidId(tableId) && isWorkspaceOwner(workspaceId) && isValidTable(incoming());
+        allow delete: if isValidId(workspaceId) && isValidId(tableId) && isWorkspaceOwner(workspaceId);
+      }
+
+      match /orders/{orderId} {
+        allow get: if isValidId(workspaceId) && isValidId(orderId) && isWorkspaceOwner(workspaceId);
+        allow list: if isWorkspaceOwner(workspaceId);
+        allow create, update: if isValidId(workspaceId) && isValidId(orderId) && isWorkspaceOwner(workspaceId) && isValidOrder(incoming());
+        allow delete: if false;
+      }
+
+      match /kitchenAlerts/{alertId} {
+        allow get: if isValidId(workspaceId) && isValidId(alertId) && isWorkspaceOwner(workspaceId);
+        allow list: if isWorkspaceOwner(workspaceId);
+        allow create, update: if isValidId(workspaceId) && isValidId(alertId) && isWorkspaceOwner(workspaceId) && isValidKitchenAlert(incoming());
+        allow delete: if isValidId(workspaceId) && isValidId(alertId) && isWorkspaceOwner(workspaceId);
+      }
+
+      match /auditLogs/{logId} {
+        allow get: if isValidId(workspaceId) && isValidId(logId) && isWorkspaceOwner(workspaceId);
+        allow list: if isWorkspaceOwner(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(logId) && isWorkspaceOwner(workspaceId) && isValidAuditLog(incoming());
+        allow update, delete: if false;
+      }
+
+      match /shiftCloses/{shiftId} {
+        allow get: if isValidId(workspaceId) && isValidId(shiftId) && isWorkspaceOwner(workspaceId);
+        allow list: if isWorkspaceOwner(workspaceId);
+        allow create: if isValidId(workspaceId) && isValidId(shiftId) && isWorkspaceOwner(workspaceId) && isValidShiftClose(incoming());
+        allow update, delete: if false;
+      }
+    }
+  }
+}

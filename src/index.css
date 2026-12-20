@@ -1,0 +1,116 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Be Vietnam Pro", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+:root {
+  --brand-red: #9b1c1c;
+  --brand-red-dark: #7f1d1d;
+  --brand-gold: #d97706;
+  --brand-gold-soft: #fef3c7;
+  --surface-canvas: #faf7f2;
+  --surface-card: #ffffff;
+  --surface-border: #e6ddd0;
+  --ink-primary: #1f1614;
+  --ink-secondary: #5c4b44;
+}
+
+html,
+body {
+  font-family: "Be Vietnam Pro", system-ui, -apple-system, sans-serif;
+  overscroll-behavior-y: contain;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Cuộn ngang mượt không hiện thanh cuộn thô */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Nhấp nháy nhẹ cho bàn chờ bếp hoặc đợt gọi thêm */
+@keyframes pulse-urgent {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(220, 38, 38, 0);
+  }
+}
+
+.animate-urgent {
+  animation: pulse-urgent 1.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-urgent {
+    animation: none;
+  }
+}
+
+/* Hỗ trợ vùng an toàn trên iPhone */
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+/* CSS in nhiệt tối ưu cho máy in khổ 58mm và 80mm */
+#print-receipt-root {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 2mm;
+  }
+
+  body[data-print-mode="receipt"] > *:not(#print-receipt-root) {
+    display: none !important;
+  }
+
+  body[data-print-mode="receipt"] #print-receipt-root {
+    display: block !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-family: "Be Vietnam Pro", Arial, sans-serif !important;
+    font-size: 11px !important;
+    line-height: 1.35 !important;
+    margin: 0 auto !important;
+    padding: 0 !important;
+  }
+
+  body[data-print-mode="receipt"] #print-receipt-root.paper-58 {
+    width: 54mm !important;
+    font-size: 10px !important;
+  }
+
+  body[data-print-mode="receipt"] #print-receipt-root.paper-80 {
+    width: 74mm !important;
+    font-size: 12px !important;
+  }
+
+  body[data-print-mode="receipt"] #print-receipt-root table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  body[data-print-mode="receipt"] #print-receipt-root .print-cut {
+    page-break-after: always;
+  }
+
+  body:not([data-print-mode="receipt"]) #print-receipt-root {
+    display: none !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+}

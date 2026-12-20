@@ -1,0 +1,6 @@
+{
+  "name": "Phúc Thanh POS",
+  "description": "Phần mềm quản lý bán hàng nội bộ, gọi món, màn hình bếp realtime và báo cáo doanh thu cho quán Lẩu Gà Lá É Phúc Thanh.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
