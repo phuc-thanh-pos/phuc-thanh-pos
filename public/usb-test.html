@@ -1,0 +1,43 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kiểm tra WebUSB</title>
+<style>body{font-family:sans-serif;margin:16px}button{font-size:22px;padding:16px;width:100%}pre{white-space:pre-wrap;font-size:15px}</style>
+<button id="b">Kết nối và in thử</button><pre id="out"></pre>
+<script>
+var out = document.getElementById('out');
+function log(m) { out.textContent += m + '\n'; }
+log(navigator.userAgent);
+log('HTTPS: ' + window.isSecureContext + ' · WebUSB: ' + !!navigator.usb);
+document.getElementById('b').onclick = function () {
+  var d, ifc, ep;
+  if (!navigator.usb) return log('KHÔNG dùng được: trình duyệt không có WebUSB.');
+  navigator.usb.requestDevice({ filters: [] }).then(function (x) {
+    d = x;
+    log('Thiết bị: ' + d.productName + ' VID=' + d.vendorId.toString(16) + ' PID=' + d.productId.toString(16) + ' Serial=' + (d.serialNumber || 'KHÔNG CÓ'));
+    return d.open();
+  }).then(function () {
+    if (!d.configuration) return d.selectConfiguration(1);
+  }).then(function () {
+    d.configuration.interfaces.forEach(function (i) {
+      i.alternates[0].endpoints.forEach(function (e) {
+        if (!ep && e.direction === 'out' && e.type === 'bulk') { ifc = i; ep = e; }
+      });
+    });
+    if (!ep) throw new Error('Không có endpoint OUT');
+    log('Interface class ' + ifc.alternates[0].interfaceClass);
+    return d.claimInterface(ifc.interfaceNumber);
+  }).then(function () {
+    var c = document.createElement('canvas'); c.width = 576; c.height = 80;
+    var g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 576, 80);
+    g.fillStyle = '#000'; g.font = 'bold 34px sans-serif'; g.fillText('In thử: Phở bò, Lẩu gà, Nước đá', 6, 52);
+    var px = g.getImageData(0, 0, 576, 80).data, buf = new Uint8Array(10 + 72 * 80 + 3);
+    buf.set([27, 64, 29, 118, 48, 0, 72, 0, 80, 0]);
+    for (var i = 0; i < 576 * 80; i++) if (px[i * 4] < 160) buf[10 + (i >> 3)] |= 128 >> (i % 8);
+    buf.set([27, 100, 5], 10 + 72 * 80);
+    return d.transferOut(ep.endpointNumber, buf);
+  }).then(function (r) {
+    log('KẾT QUẢ: gửi ' + r.status + '. Nếu giấy ra chữ rõ thì dùng được WebUSB.');
+    return d.close();
+  }).catch(function (e) { log('LỖI: ' + e.name + ' — ' + e.message); });
+};
+</script>

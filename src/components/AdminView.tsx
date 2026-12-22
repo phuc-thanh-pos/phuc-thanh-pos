@@ -589,6 +589,7 @@ export const AdminView: React.FC = () => {
                   className="w-full min-h-[44px] px-3 rounded-xl border border-stone-300 bg-white font-semibold"
                 >
                   <option value="airprint">AirPrint / Trình duyệt</option>
+                  <option value="usb_queue">Trạm in USB trên máy POS (WebUSB)</option>
                   <option value="lan_bridge">App in trung gian LAN (mở rộng sau)</option>
                 </select>
               </div>

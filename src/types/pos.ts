@@ -11,7 +11,7 @@ export const ROLE_LABELS: Record<UserRole, string> = {
 };
 
 export type PaperWidth = '58' | '80';
-export type PrintMode = 'airprint' | 'lan_bridge';
+export type PrintMode = 'airprint' | 'lan_bridge' | 'usb_queue';
 
 export interface RestaurantSettings {
   name: string;

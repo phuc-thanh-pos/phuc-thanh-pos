@@ -71,7 +71,7 @@ service cloud.firestore {
         (!('printerIp' in data) || (data.printerIp is string && data.printerIp.size() <= 64)) &&
         (!('printerPort' in data) || (data.printerPort is number && data.printerPort >= 1 && data.printerPort <= 65535)) &&
         (!('printerMac' in data) || (data.printerMac is string && data.printerMac.size() <= 32)) &&
-        (!('printerMode' in data) || (data.printerMode in ['airprint', 'lan_bridge'])) &&
+        (!('printerMode' in data) || (data.printerMode in ['airprint', 'lan_bridge', 'usb_queue'])) &&
         (!('printerAutoCut' in data) || (data.printerAutoCut is bool));
     }
 
@@ -202,6 +202,12 @@ service cloud.firestore {
         allow list: if isWorkspaceMember(workspaceId);
         allow create, update: if isValidId(workspaceId) && isValidId(tableId) && isWorkspaceMember(workspaceId) && isValidTable(incoming());
         allow delete: if isValidId(workspaceId) && isValidId(tableId) && isWorkspaceMember(workspaceId);
+      }
+
+      match /printJobs/{jobId} {
+        allow read, delete: if isWorkspaceMember(workspaceId);
+        allow create, update: if isValidId(jobId) && isWorkspaceMember(workspaceId) &&
+          incoming().status in ['pending', 'printing', 'error'];
       }
 
       match /orders/{orderId} {

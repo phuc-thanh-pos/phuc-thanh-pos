@@ -888,6 +888,19 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // In phiếu bằng window.print() qua Portal trực tiếp trên document.body (chuẩn AirPrint 80mm / 58mm)
   const triggerPrint = useCallback((payload: PrintPayload) => {
+    // Chế độ trạm in USB: đẩy phiếu vào hàng đợi thay vì mở hộp thoại in
+    if (stateRef.current.settings.printerMode === 'usb_queue') {
+      if (!auth.currentUser) {
+        pushToast('Chưa đồng bộ Cloud nên không gửi được phiếu tới máy POS.', 'danger');
+        return;
+      }
+      const ref = doc(collection(db, `workspaces/${WORKSPACE_ID}/printJobs`));
+      pushToast('Đang gửi phiếu tới máy in...', 'info');
+      setDoc(ref, stripUndefined({ status: 'pending', createdAt: Date.now(), payload })).catch(() =>
+        pushToast('Gửi phiếu in thất bại.', 'danger'),
+      );
+      return;
+    }
     setPrintPayload(payload);
     const width = payload.paperWidthOverride || payload.settingsOverride?.paperWidth || stateRef.current.settings.paperWidth || '80';
     document.body.dataset.printMode = 'receipt';
@@ -942,7 +955,7 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
       }, 80);
     });
-  }, []);
+  }, [pushToast]);
 
   const clearPrintPayload = useCallback(() => {
     delete document.body.dataset.printMode;
