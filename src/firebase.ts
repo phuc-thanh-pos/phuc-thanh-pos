@@ -3,9 +3,11 @@ import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, type Auth } from 'firebase/auth';
 import {
   getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   doc,
   getDocFromServer,
-  enableMultiTabIndexedDbPersistence,
   type Firestore,
 } from 'firebase/firestore';
 import defaultFirebaseConfig from '../firebase-applet-config.json';
@@ -84,30 +86,55 @@ export function getActiveFirebaseConfig(): { config: FirebaseConfigShape; isCust
 const { config: activeConfig } = getActiveFirebaseConfig();
 
 const app: FirebaseApp = getApps().length > 0 ? getApps()[0] : initializeApp(activeConfig);
-export const db: Firestore = activeConfig.firestoreDatabaseId
-  ? getFirestore(app, activeConfig.firestoreDatabaseId)
-  : getFirestore(app);
+
+function createFirestoreInstance(targetApp: FirebaseApp, databaseId?: string): Firestore {
+  const settings = {
+    experimentalAutoDetectLongPolling: true,
+    ...(typeof window !== 'undefined'
+      ? {
+          localCache: persistentLocalCache({
+            tabManager: persistentMultipleTabManager(),
+          }),
+        }
+      : {}),
+  };
+
+  try {
+    return databaseId
+      ? initializeFirestore(targetApp, settings, databaseId)
+      : initializeFirestore(targetApp, settings);
+  } catch {
+    // Đã được khởi tạo trước đó (hoặc trình duyệt không hỗ trợ IndexedDB persistence)
+    try {
+      const fallbackSettings = { experimentalAutoDetectLongPolling: true };
+      return databaseId
+        ? initializeFirestore(targetApp, fallbackSettings, databaseId)
+        : initializeFirestore(targetApp, fallbackSettings);
+    } catch {
+      return databaseId ? getFirestore(targetApp, databaseId) : getFirestore(targetApp);
+    }
+  }
+}
+
+export const db: Firestore = createFirestoreInstance(app, activeConfig.firestoreDatabaseId);
 export const auth: Auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-// Bật bộ nhớ đệm offline cho Firestore khi mất mạng ngắn
-if (typeof window !== 'undefined') {
-  enableMultiTabIndexedDbPersistence(db).catch(() => {
-    // Không chặn ứng dụng nếu trình duyệt không hỗ trợ multi-tab persistence
-  });
-}
-
 export async function testConnection(): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return false;
+  }
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    await getDocFromServer(doc(db, 'workspaces', 'phuc_thanh_pos'));
     return true;
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Vui lòng kiểm tra lại cấu hình Firebase.');
+    const msg = error instanceof Error ? error.message.toLowerCase() : '';
+    if (msg.includes('client is offline') || msg.includes('unavailable') || msg.includes('could not reach')) {
+      console.warn('Firestore tạm thời chưa phản hồi — đang dùng bộ nhớ đệm offline và sẽ tự kết nối lại.');
       return false;
     }
-    // Lỗi permission-denied vẫn chứng tỏ kết nối mạng tới Firestore hoạt động
+    // Lỗi permission-denied vẫn chứng tỏ kết nối mạng tới Firestore hoạt động bình thường
     return true;
   }
 }

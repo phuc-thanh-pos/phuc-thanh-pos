@@ -874,16 +874,16 @@ export const AdminView: React.FC = () => {
                     >
                       <div className="min-w-0">
                         <div className="font-extrabold text-stone-900 flex items-center gap-1.5 flex-wrap">
-                          <span>{job.order.tableName}</span>
+                          <span>{job.order?.tableName || job.order?.code || 'Phiếu in'}</span>
                           <span className="font-semibold text-stone-500">
-                            · {job.kind === 'kitchen_batch' ? 'Phiếu bếp' : job.kind === 'provisional' ? 'Tạm tính' : 'Hóa đơn'} ({job.paperWidth}mm)
+                            · {job.kind === 'kitchen_batch' ? 'Phiếu bếp' : job.kind === 'provisional' ? 'Tạm tính' : 'Hóa đơn'} ({job.paperWidth || shopForm.paperWidth || '80'}mm)
                           </span>
                           <span className="text-[11px] font-semibold text-stone-500">
-                            · từ {job.requestedFrom}
+                            · từ {job.requestedFrom || 'Thiết bị'}
                           </span>
                         </div>
                         <div className="text-[11px] text-stone-500">
-                          {job.requestedBy} · {formatDateTimeVN(job.createdAt)}
+                          {job.requestedBy || 'Nhân viên'} · {job.createdAt ? formatDateTimeVN(job.createdAt) : '—'}
                         </div>
                         {job.errorMessage && (
                           <div className="text-[11px] font-semibold text-red-700 mt-0.5">{job.errorMessage}</div>

@@ -25,6 +25,8 @@ async function pump() {
   if (!job) return;
   busy = true;
   const ref = doc(db, `${ROOT}/printJobs`, job.id);
+  const payload = job.payload ?? job;
+  const orderCode = payload?.order?.code || job.id;
   try {
     const mine = await runTransaction(db, async (tx) => {
       if ((await tx.get(ref)).data()?.status !== 'pending') return false;
@@ -32,14 +34,16 @@ async function pump() {
       return true;
     });
     if (mine) {
+      if (!payload?.order) throw new Error('Phiếu in thiếu dữ liệu đơn hàng');
+      const createdMs = typeof job.createdAt === 'number' ? job.createdAt : Date.parse(job.createdAt) || Date.now();
       // Phiếu quá 15 phút: giữ lại chờ bấm in, tránh tự in dồn sau khi mất mạng
-      if (!job.retried && Date.now() - job.createdAt > 15 * 60000) throw new Error('Phiếu cũ, bấm "In lại" nếu cần');
-      await printCanvas(await renderBill(job.payload, settings), settings.printerAutoCut !== false);
+      if (!job.retried && Date.now() - createdMs > 15 * 60000) throw new Error('Phiếu cũ, bấm "In lại" nếu cần');
+      await printCanvas(await renderBill(payload, settings), settings.printerAutoCut !== false);
       await deleteDoc(ref);
-      log(`Đã in ${job.payload.order.code}`);
+      log(`Đã in ${orderCode}`);
     }
   } catch (e) {
-    log(`Lỗi ${job.payload.order.code}: ${(e as Error).message}`);
+    log(`Lỗi ${orderCode}: ${(e as Error).message}`);
     await updateDoc(ref, { status: 'error' }).catch(() => {});
   }
   jobs = jobs.filter((j) => j !== job);
@@ -72,7 +76,8 @@ onAuthStateChanged(auth, (user) => {
   started = true;
   onSnapshot(doc(db, `${ROOT}/settings`, 'default'), (d) => { settings = { ...DEFAULT_SETTINGS, ...d.data() }; });
   onSnapshot(collection(db, `${ROOT}/printJobs`), (snap) => {
-    jobs = snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a: any, b: any) => a.createdAt - b.createdAt);
+    const toMs = (v: unknown) => (typeof v === 'number' ? v : Date.parse(String(v || '')) || 0);
+    jobs = snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a: any, b: any) => toMs(a.createdAt) - toMs(b.createdAt));
     pump();
   }, (e) => log('Lỗi hàng đợi (đã deploy firestore.rules chưa?): ' + e.message));
 });

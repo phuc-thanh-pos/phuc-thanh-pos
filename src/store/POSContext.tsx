@@ -694,8 +694,58 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     listen<ShiftClose>('shiftCloses', 100, 'createdAt', 'desc', (rows) => {
       setShiftCloses(rows);
     });
-    listen<PrintJob>('printJobs', 30, 'createdAt', 'desc', (rows) => {
-      setPrintJobs(rows);
+    listen<Record<string, unknown>>('printJobs', 30, 'createdAt', 'desc', (rows) => {
+      const normalized: PrintJob[] = [];
+      for (const raw of rows) {
+        const legacyPayload =
+          raw.payload && typeof raw.payload === 'object'
+            ? (raw.payload as Record<string, unknown>)
+            : null;
+        const orderObj =
+          raw.order && typeof raw.order === 'object'
+            ? (raw.order as PrintJob['order'])
+            : legacyPayload?.order && typeof legacyPayload.order === 'object'
+              ? (legacyPayload.order as PrintJob['order'])
+              : null;
+        if (!orderObj || typeof raw.id !== 'string') continue;
+
+        const toIso = (val: unknown): string => {
+          if (typeof val === 'string' && val.trim()) return val;
+          if (typeof val === 'number' && Number.isFinite(val)) return new Date(val).toISOString();
+          return new Date().toISOString();
+        };
+        const rawKind = raw.kind ?? legacyPayload?.kind;
+        const kind: PrintJob['kind'] =
+          rawKind === 'kitchen_batch' || rawKind === 'provisional' || rawKind === 'receipt'
+            ? rawKind
+            : 'receipt';
+        const rawStatus = raw.status;
+        const status: PrintJob['status'] =
+          rawStatus === 'pending' || rawStatus === 'printing' || rawStatus === 'done' || rawStatus === 'error'
+            ? rawStatus
+            : 'pending';
+        const createdAt = toIso(raw.createdAt);
+        const rawPaper = raw.paperWidth ?? legacyPayload?.paperWidthOverride;
+        const paperWidth: PrintJob['paperWidth'] = rawPaper === '58' || rawPaper === '80' ? rawPaper : '80';
+
+        normalized.push({
+          id: raw.id,
+          kind,
+          order: orderObj,
+          batch: (raw.batch ?? legacyPayload?.batch) as PrintJob['batch'],
+          paperWidth,
+          printedAt: toIso(raw.printedAt ?? legacyPayload?.printedAt ?? createdAt),
+          requestedBy: typeof raw.requestedBy === 'string' && raw.requestedBy ? raw.requestedBy : orderObj.staffName || 'Nhân viên',
+          requestedFrom: typeof raw.requestedFrom === 'string' && raw.requestedFrom ? raw.requestedFrom : 'Thiết bị cũ',
+          isTest: Boolean(raw.isTest ?? legacyPayload?.isTest),
+          status,
+          errorMessage: typeof raw.errorMessage === 'string' ? raw.errorMessage : undefined,
+          claimedBy: typeof raw.claimedBy === 'string' ? raw.claimedBy : undefined,
+          createdAt,
+          updatedAt: toIso(raw.updatedAt ?? createdAt),
+        });
+      }
+      setPrintJobs(normalized);
     });
 
     return () => {
@@ -1150,8 +1200,8 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!handle) return;
 
     const pendingJobs = printJobs
-      .filter((j) => j.status === 'pending')
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      .filter((j) => j.status === 'pending' && Boolean(j.order))
+      .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
     if (pendingJobs.length === 0) return;
 
     const job = pendingJobs[0];
@@ -1196,7 +1246,7 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         } else {
           setPrintJobs((prev) => prev.map((j) => (j.id === job.id ? doneJob : j)));
         }
-        pushToast(`Đã in ${job.order.tableName} qua WebUSB.`, 'success');
+        pushToast(`Đã in ${job.order?.tableName || job.order?.code || 'phiếu'} qua WebUSB.`, 'success');
       } catch (err) {
         const msg = describeUSBError(err);
         const errJob: PrintJob = {
