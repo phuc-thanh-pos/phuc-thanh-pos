@@ -32,8 +32,10 @@ import type {
   OrderItem,
   POSBackupData,
   PaymentEntry,
+  PrintJob,
   PrintPayload,
   RestaurantSettings,
+  USBPrinterStatus,
   ShiftClose,
   StaffUser,
   SyncMode,
@@ -58,6 +60,21 @@ import {
   makeOrderCode,
 } from '../utils/format';
 import { playAddOnSound, playAlertSound, playDoneSound, playNewOrderSound } from '../utils/sound';
+import {
+  autoReconnectUSBPrinter,
+  clearSavedUSBDeviceMeta,
+  closeUSBPrinter,
+  describeUSBError,
+  detectDeviceLabel,
+  getLocalStationEnabled,
+  getLocalStationId,
+  getWebUSBEnvironmentInfo,
+  printPayloadViaWebUSB,
+  requestUSBPrinter,
+  setLocalStationEnabled,
+  type ClaimedUSBHandle,
+  type WebUSBNavigator,
+} from '../utils/webusbPrinter';
 
 const STORAGE_KEY = 'phucthanh_pos_state_v1';
 const SESSION_USER_KEY = 'phucthanh_pos_staff_session_v1';
@@ -122,6 +139,16 @@ interface POSContextValue {
   printPayload: PrintPayload | null;
   triggerPrint: (payload: PrintPayload) => void;
   clearPrintPayload: () => void;
+  // WebUSB & Print Queue (iPOS iAP200 + iTP86)
+  usbPrinterStatus: USBPrinterStatus;
+  isPrintStation: boolean;
+  printJobs: PrintJob[];
+  setPrintStationEnabled: (enabled: boolean) => void;
+  connectUsbPrinter: () => Promise<{ ok: boolean; error?: string }>;
+  disconnectUsbPrinter: () => Promise<void>;
+  enqueuePrintJob: (payload: PrintPayload) => Promise<PrintJob | null>;
+  retryPrintJob: (jobId: string) => Promise<void>;
+  clearDonePrintJobs: () => Promise<void>;
 
   // Nghiệp vụ bàn & gọi món
   sendOrderBatch: (
@@ -273,6 +300,21 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
   const [printPayload, setPrintPayload] = useState<PrintPayload | null>(null);
+  const [printJobs, setPrintJobs] = useState<PrintJob[]>([]);
+  const [isPrintStation, setIsPrintStationState] = useState<boolean>(() => getLocalStationEnabled());
+  const [usbPrinterStatus, setUsbPrinterStatus] = useState<USBPrinterStatus>({
+    connected: false,
+    connecting: false,
+    printing: false,
+  });
+  const usbHandleRef = useRef<ClaimedUSBHandle | null>(null);
+  const processingPrintRef = useRef<boolean>(false);
+  const stationIdRef = useRef<string>(getLocalStationId());
+  const isPrintStationRef = useRef<boolean>(isPrintStation);
+  isPrintStationRef.current = isPrintStation;
+  const syncModeRef = useRef<SyncMode>(syncMode);
+  syncModeRef.current = syncMode;
+  const currentUserRef = useRef<StaffUser | null>(null);
 
   const channelRef = useRef<BroadcastChannel | null>(null);
   const lastAlertIdsRef = useRef<Set<string>>(new Set());
@@ -283,6 +325,7 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     () => staffUsers.find((u) => u.id === currentUserId && u.active) || null,
     [staffUsers, currentUserId],
   );
+  currentUserRef.current = currentUser;
 
   const setSoundEnabled = useCallback((enabled: boolean) => {
     setSoundEnabledState(enabled);
@@ -651,6 +694,9 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     listen<ShiftClose>('shiftCloses', 100, 'createdAt', 'desc', (rows) => {
       setShiftCloses(rows);
     });
+    listen<PrintJob>('printJobs', 30, 'createdAt', 'desc', (rows) => {
+      setPrintJobs(rows);
+    });
 
     return () => {
       unsubs.forEach((u) => u());
@@ -886,21 +932,328 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     pushToast('Đã chuyển về chế độ lưu nội bộ (Demo).', 'info');
   }, [pushToast]);
 
-  // In phiếu bằng window.print() qua Portal trực tiếp trên document.body (chuẩn AirPrint 80mm / 58mm)
+  const setPrintStationEnabled = useCallback(
+    (enabled: boolean) => {
+      setIsPrintStationState(enabled);
+      setLocalStationEnabled(enabled);
+      pushToast(
+        enabled
+          ? 'Đã bật chế độ Trạm in tự động (Print Station) trên máy này.'
+          : 'Đã tắt chế độ Trạm in tự động trên máy này.',
+        'info',
+      );
+    },
+    [pushToast],
+  );
+
+  const connectUsbPrinter = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
+    const env = getWebUSBEnvironmentInfo();
+    if (!env.supported) {
+      const msg = env.warnings[0] || 'Trình duyệt hiện tại không hỗ trợ WebUSB (navigator.usb).';
+      setUsbPrinterStatus((prev) => ({ ...prev, connected: false, connecting: false, lastError: msg }));
+      pushToast(msg, 'danger');
+      return { ok: false, error: msg };
+    }
+    setUsbPrinterStatus((prev) => ({ ...prev, connecting: true, lastError: undefined }));
+    try {
+      if (usbHandleRef.current) {
+        await closeUSBPrinter(usbHandleRef.current);
+        usbHandleRef.current = null;
+      }
+      const handle = await requestUSBPrinter();
+      usbHandleRef.current = handle;
+      setUsbPrinterStatus({
+        connected: true,
+        connecting: false,
+        printing: false,
+        deviceName: handle.deviceName,
+        vendorId: handle.device.vendorId,
+        productId: handle.device.productId,
+        interfaceNumber: handle.interfaceNumber,
+        endpointNumber: handle.endpointNumber,
+        lastError: undefined,
+        lastConnectedAt: new Date().toISOString(),
+      });
+      // Tự bật chế độ Trạm in khi người dùng chủ động ghép nối máy in USB trên máy POS
+      if (!isPrintStationRef.current) {
+        setIsPrintStationState(true);
+        setLocalStationEnabled(true);
+      }
+      pushToast(`Đã kết nối máy in USB: ${handle.deviceName}`, 'success');
+      return { ok: true };
+    } catch (err) {
+      const msg = describeUSBError(err);
+      setUsbPrinterStatus((prev) => ({
+        ...prev,
+        connected: false,
+        connecting: false,
+        lastError: msg,
+      }));
+      pushToast(msg, 'danger');
+      return { ok: false, error: msg };
+    }
+  }, [pushToast]);
+
+  const disconnectUsbPrinter = useCallback(async () => {
+    await closeUSBPrinter(usbHandleRef.current);
+    usbHandleRef.current = null;
+    clearSavedUSBDeviceMeta();
+    setUsbPrinterStatus({
+      connected: false,
+      connecting: false,
+      printing: false,
+    });
+    pushToast('Đã ngắt kết nối máy in USB.', 'info');
+  }, [pushToast]);
+
+  // Tự động kết nối lại bằng navigator.usb.getDevices() khi mở lại trang trên máy POS iAP200
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
+    const nav = navigator as WebUSBNavigator;
+    if (!nav.usb) return;
+
+    let cancelled = false;
+    const tryReconnect = async () => {
+      if (!isPrintStationRef.current || usbHandleRef.current) return;
+      try {
+        const handle = await autoReconnectUSBPrinter();
+        if (cancelled || !handle) return;
+        usbHandleRef.current = handle;
+        setUsbPrinterStatus({
+          connected: true,
+          connecting: false,
+          printing: false,
+          deviceName: handle.deviceName,
+          vendorId: handle.device.vendorId,
+          productId: handle.device.productId,
+          interfaceNumber: handle.interfaceNumber,
+          endpointNumber: handle.endpointNumber,
+          lastError: undefined,
+          lastConnectedAt: new Date().toISOString(),
+        });
+      } catch (err) {
+        if (cancelled) return;
+        setUsbPrinterStatus((prev) => ({
+          ...prev,
+          connected: false,
+          connecting: false,
+          lastError: describeUSBError(err),
+        }));
+      }
+    };
+
+    tryReconnect();
+
+    const onUsbDisconnect = (ev: { device: { vendorId: number; productId: number } }) => {
+      const cur = usbHandleRef.current;
+      if (cur && cur.device.vendorId === ev.device.vendorId && cur.device.productId === ev.device.productId) {
+        usbHandleRef.current = null;
+        setUsbPrinterStatus((prev) => ({
+          ...prev,
+          connected: false,
+          printing: false,
+          lastError: 'Cáp USB máy in đã bị rút ra hoặc mất nguồn.',
+        }));
+      }
+    };
+
+    const onUsbConnect = () => {
+      if (isPrintStationRef.current && !usbHandleRef.current) {
+        tryReconnect();
+      }
+    };
+
+    nav.usb.addEventListener('disconnect', onUsbDisconnect);
+    nav.usb.addEventListener('connect', onUsbConnect);
+    return () => {
+      cancelled = true;
+      nav.usb?.removeEventListener('disconnect', onUsbDisconnect);
+      nav.usb?.removeEventListener('connect', onUsbConnect);
+    };
+  }, []);
+
+  const enqueuePrintJob = useCallback(
+    async (payload: PrintPayload): Promise<PrintJob | null> => {
+      const now = new Date().toISOString();
+      const paperWidth =
+        payload.paperWidthOverride ||
+        payload.settingsOverride?.paperWidth ||
+        stateRef.current.settings.paperWidth ||
+        '80';
+      const job: PrintJob = {
+        id: makeId('prt'),
+        kind: payload.kind,
+        order: payload.order,
+        batch: payload.batch,
+        paperWidth,
+        printedAt: payload.printedAt || now,
+        requestedBy: currentUserRef.current?.displayName || 'Nhân viên',
+        requestedFrom: detectDeviceLabel(),
+        isTest: payload.isTest,
+        status: 'pending',
+        createdAt: now,
+        updatedAt: now,
+      };
+      if (syncModeRef.current === 'firebase' && auth.currentUser) {
+        try {
+          await setDoc(doc(db, `workspaces/${WORKSPACE_ID}/printJobs`, job.id), stripUndefined(job));
+          pushToast('Đã gửi lệnh in vào Hàng đợi máy POS iAP200.', 'success');
+          return job;
+        } catch (err) {
+          pushToast(`Không gửi được lệnh in vào hàng đợi: ${err instanceof Error ? err.message : String(err)}`, 'danger');
+          return null;
+        }
+      }
+      setPrintJobs((prev) => [job, ...prev].slice(0, 30));
+      return job;
+    },
+    [pushToast],
+  );
+
+  const retryPrintJob = useCallback(
+    async (jobId: string) => {
+      const job = printJobs.find((j) => j.id === jobId);
+      if (!job) return;
+      const updated: PrintJob = {
+        ...job,
+        status: 'pending',
+        errorMessage: undefined,
+        claimedBy: undefined,
+        updatedAt: new Date().toISOString(),
+      };
+      if (syncModeRef.current === 'firebase' && auth.currentUser) {
+        await setDoc(doc(db, `workspaces/${WORKSPACE_ID}/printJobs`, job.id), stripUndefined(updated));
+      } else {
+        setPrintJobs((prev) => prev.map((j) => (j.id === jobId ? updated : j)));
+      }
+      pushToast('Đã đưa lệnh in vào lại hàng đợi.', 'info');
+    },
+    [printJobs, pushToast],
+  );
+
+  const clearDonePrintJobs = useCallback(async () => {
+    const targets = printJobs.filter((j) => j.status === 'done' || j.status === 'error');
+    if (targets.length === 0) return;
+    if (syncModeRef.current === 'firebase' && auth.currentUser) {
+      await Promise.all(
+        targets.map((j) => deleteDoc(doc(db, `workspaces/${WORKSPACE_ID}/printJobs`, j.id)).catch(() => {})),
+      );
+    }
+    setPrintJobs((prev) => prev.filter((j) => j.status !== 'done' && j.status !== 'error'));
+    pushToast(`Đã dọn ${targets.length} lệnh in cũ.`, 'info');
+  }, [printJobs, pushToast]);
+
+  // Worker lắng nghe hàng đợi Print Queue: máy POS đã cắm & kết nối WebUSB tự nhận lệnh và in
+  useEffect(() => {
+    if (!isPrintStation || !usbPrinterStatus.connected || processingPrintRef.current) return;
+    const handle = usbHandleRef.current;
+    if (!handle) return;
+
+    const pendingJobs = printJobs
+      .filter((j) => j.status === 'pending')
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    if (pendingJobs.length === 0) return;
+
+    const job = pendingJobs[0];
+    processingPrintRef.current = true;
+    setUsbPrinterStatus((prev) => ({ ...prev, printing: true }));
+
+    const run = async () => {
+      const startIso = new Date().toISOString();
+      const printingJob: PrintJob = {
+        ...job,
+        status: 'printing',
+        claimedBy: stationIdRef.current,
+        updatedAt: startIso,
+      };
+      if (syncModeRef.current === 'firebase' && auth.currentUser) {
+        await setDoc(doc(db, `workspaces/${WORKSPACE_ID}/printJobs`, job.id), stripUndefined(printingJob)).catch(() => {});
+      } else {
+        setPrintJobs((prev) => prev.map((j) => (j.id === job.id ? printingJob : j)));
+      }
+
+      try {
+        await printPayloadViaWebUSB(
+          handle,
+          {
+            kind: job.kind,
+            order: job.order,
+            batch: job.batch,
+            printedAt: job.printedAt,
+            paperWidthOverride: job.paperWidth,
+            isTest: job.isTest,
+          },
+          stateRef.current.settings,
+        );
+        const doneJob: PrintJob = {
+          ...printingJob,
+          status: 'done',
+          errorMessage: undefined,
+          updatedAt: new Date().toISOString(),
+        };
+        if (syncModeRef.current === 'firebase' && auth.currentUser) {
+          await setDoc(doc(db, `workspaces/${WORKSPACE_ID}/printJobs`, job.id), stripUndefined(doneJob)).catch(() => {});
+        } else {
+          setPrintJobs((prev) => prev.map((j) => (j.id === job.id ? doneJob : j)));
+        }
+        pushToast(`Đã in ${job.order.tableName} qua WebUSB.`, 'success');
+      } catch (err) {
+        const msg = describeUSBError(err);
+        const errJob: PrintJob = {
+          ...printingJob,
+          status: 'error',
+          errorMessage: msg,
+          updatedAt: new Date().toISOString(),
+        };
+        if (syncModeRef.current === 'firebase' && auth.currentUser) {
+          await setDoc(doc(db, `workspaces/${WORKSPACE_ID}/printJobs`, job.id), stripUndefined(errJob)).catch(() => {});
+        } else {
+          setPrintJobs((prev) => prev.map((j) => (j.id === job.id ? errJob : j)));
+        }
+        setUsbPrinterStatus((prev) => ({
+          ...prev,
+          lastError: msg,
+        }));
+        pushToast(msg, 'danger');
+      } finally {
+        processingPrintRef.current = false;
+        setUsbPrinterStatus((prev) => ({ ...prev, printing: false }));
+      }
+    };
+
+    run();
+  }, [isPrintStation, usbPrinterStatus.connected, printJobs, pushToast]);
+
+  // In phiếu: tự động rẽ nhánh WebUSB (trực tiếp hoặc gửi Print Queue) hoặc AirPrint window.print()
   const triggerPrint = useCallback((payload: PrintPayload) => {
-    // Chế độ trạm in USB: đẩy phiếu vào hàng đợi thay vì mở hộp thoại in
-    if (stateRef.current.settings.printerMode === 'usb_queue') {
-      if (!auth.currentUser) {
-        pushToast('Chưa đồng bộ Cloud nên không gửi được phiếu tới máy POS.', 'danger');
+    const mode = stateRef.current.settings.printerMode || 'airprint';
+    if (mode === 'webusb') {
+      const handle = usbHandleRef.current;
+      // Nếu thiết bị hiện tại chính là máy POS đã kết nối WebUSB -> in thẳng
+      if (handle && isPrintStationRef.current) {
+        setUsbPrinterStatus((prev) => ({ ...prev, printing: true, lastError: undefined }));
+        printPayloadViaWebUSB(handle, payload, stateRef.current.settings)
+          .then(() => {
+            pushToast(`Đã in ${payload.order.tableName} qua WebUSB.`, 'success');
+          })
+          .catch((err) => {
+            const msg = describeUSBError(err);
+            setUsbPrinterStatus((prev) => ({ ...prev, lastError: msg }));
+            pushToast(msg, 'danger');
+          })
+          .finally(() => {
+            setUsbPrinterStatus((prev) => ({ ...prev, printing: false }));
+          });
         return;
       }
-      const ref = doc(collection(db, `workspaces/${WORKSPACE_ID}/printJobs`));
-      pushToast('Đang gửi phiếu tới máy in...', 'info');
-      setDoc(ref, stripUndefined({ status: 'pending', createdAt: Date.now(), payload })).catch(() =>
-        pushToast('Gửi phiếu in thất bại.', 'danger'),
-      );
-      return;
+      // Ngược lại (vd: iPhone / iPad) -> đẩy vào Print Queue trên Firestore để máy POS iAP200 tự in
+      if (syncModeRef.current === 'firebase' && auth.currentUser) {
+        void enqueuePrintJob(payload);
+        return;
+      }
+      pushToast('Chưa kết nối máy in USB và chưa bật đồng bộ Firebase — chuyển sang in trình duyệt.', 'warning');
     }
+
     setPrintPayload(payload);
     const width = payload.paperWidthOverride || payload.settingsOverride?.paperWidth || stateRef.current.settings.paperWidth || '80';
     document.body.dataset.printMode = 'receipt';
@@ -955,7 +1308,7 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
       }, 80);
     });
-  }, [pushToast]);
+  }, [enqueuePrintJob, pushToast]);
 
   const clearPrintPayload = useCallback(() => {
     delete document.body.dataset.printMode;
@@ -2226,6 +2579,15 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       printPayload,
       triggerPrint,
       clearPrintPayload,
+      usbPrinterStatus,
+      isPrintStation,
+      printJobs,
+      setPrintStationEnabled,
+      connectUsbPrinter,
+      disconnectUsbPrinter,
+      enqueuePrintJob,
+      retryPrintJob,
+      clearDonePrintJobs,
       sendOrderBatch,
       addCustomItemToOrder,
       toggleItemDone,
@@ -2291,6 +2653,15 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       printPayload,
       triggerPrint,
       clearPrintPayload,
+      usbPrinterStatus,
+      isPrintStation,
+      printJobs,
+      setPrintStationEnabled,
+      connectUsbPrinter,
+      disconnectUsbPrinter,
+      enqueuePrintJob,
+      retryPrintJob,
+      clearDonePrintJobs,
       sendOrderBatch,
       addCustomItemToOrder,
       toggleItemDone,

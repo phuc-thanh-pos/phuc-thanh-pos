@@ -111,14 +111,6 @@ export default defineConfig(() => {
     optimizeDeps: {
       include: ['react', 'react-dom', 'react-dom/client', 'lucide-react'],
     },
-    build: {
-      rollupOptions: {
-        input: {
-          main: path.resolve(__dirname, 'index.html'),
-          station: path.resolve(__dirname, 'print-station.html'),
-        },
-      },
-    },
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: {

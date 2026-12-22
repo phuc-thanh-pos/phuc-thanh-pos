@@ -10,6 +10,10 @@ import {
   Printer,
   RefreshCw,
   Save,
+  AlertTriangle,
+  CheckCircle2,
+  Plug,
+  PlugZap,
   Settings,
   Store,
   Table2,
@@ -30,6 +34,7 @@ import {
   type UserRole,
 } from '../types/pos';
 import { compressImageFile, formatDateTimeVN, formatVND, makeId } from '../utils/format';
+import { getWebUSBEnvironmentInfo } from '../utils/webusbPrinter';
 
 type AdminTab = 'shop' | 'printer' | 'menu' | 'tables' | 'staff' | 'logs' | 'system';
 
@@ -54,6 +59,14 @@ export const AdminView: React.FC = () => {
     currentUser,
     changeOwnPassword,
     triggerPrint,
+    usbPrinterStatus,
+    isPrintStation,
+    printJobs,
+    setPrintStationEnabled,
+    connectUsbPrinter,
+    disconnectUsbPrinter,
+    retryPrintJob,
+    clearDonePrintJobs,
     exportBackupJSON,
     importBackupJSON,
     seedSampleBillsForReport,
@@ -62,6 +75,7 @@ export const AdminView: React.FC = () => {
     pushToast,
   } = usePOS();
 
+  const webusbEnv = getWebUSBEnvironmentInfo();
   const sampleBillsCount = orders.filter(
     (o) => o.id.startsWith('ord_demo_') || o.code.startsWith('PTDEMO-'),
   ).length;
@@ -589,7 +603,7 @@ export const AdminView: React.FC = () => {
                   className="w-full min-h-[44px] px-3 rounded-xl border border-stone-300 bg-white font-semibold"
                 >
                   <option value="airprint">AirPrint / Trình duyệt</option>
-                  <option value="usb_queue">Trạm in USB trên máy POS (WebUSB)</option>
+                  <option value="webusb">WebUSB trực tiếp (iPOS iAP200 + Print Queue)</option>
                   <option value="lan_bridge">App in trung gian LAN (mở rộng sau)</option>
                 </select>
               </div>
@@ -701,6 +715,214 @@ export const AdminView: React.FC = () => {
                 <Printer className="w-4 h-4" />
                 In thử phiếu bếp ({shopForm.paperWidth}mm)
               </button>
+            </div>
+          </div>
+
+          {/* THẺ WEBUSB & PRINT QUEUE CHO iPOS iAP200 (ANDROID 7.1, RAM 1GB) + iTP86 USB */}
+          <div className="rounded-2xl bg-white border border-stone-200 p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-extrabold text-lg text-stone-900">
+                <PlugZap className="w-5 h-5 text-[#9B1C1C]" />
+                In trực tiếp qua WebUSB (Không cần cài APK)
+              </div>
+              <span
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold ${
+                  usbPrinterStatus.connected
+                    ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                    : 'bg-stone-100 text-stone-600 border border-stone-200'
+                }`}
+              >
+                {usbPrinterStatus.connected ? (
+                  <>
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Đã kết nối USB
+                  </>
+                ) : (
+                  <>
+                    <Plug className="w-3.5 h-3.5" />
+                    Chưa kết nối USB
+                  </>
+                )}
+              </span>
+            </div>
+
+            <div className="grid sm:grid-cols-4 gap-2 text-xs">
+              <div className="rounded-xl bg-stone-50 border border-stone-200 p-2.5">
+                <div className="text-stone-500 font-semibold">HTTPS / Bảo mật</div>
+                <div className={`font-extrabold mt-0.5 ${webusbEnv.isSecureContext ? 'text-emerald-700' : 'text-red-700'}`}>
+                  {webusbEnv.isSecureContext ? 'Đạt chuẩn' : 'Thiếu HTTPS'}
+                </div>
+              </div>
+              <div className="rounded-xl bg-stone-50 border border-stone-200 p-2.5">
+                <div className="text-stone-500 font-semibold">navigator.usb</div>
+                <div className={`font-extrabold mt-0.5 ${webusbEnv.supported ? 'text-emerald-700' : 'text-red-700'}`}>
+                  {webusbEnv.supported ? 'Có hỗ trợ' : 'Không hỗ trợ'}
+                </div>
+              </div>
+              <div className="rounded-xl bg-stone-50 border border-stone-200 p-2.5">
+                <div className="text-stone-500 font-semibold">Hệ điều hành</div>
+                <div className={`font-extrabold mt-0.5 ${webusbEnv.androidMajor !== null && webusbEnv.androidMajor <= 7 ? 'text-amber-700' : 'text-stone-800'}`}>
+                  {webusbEnv.isIOS ? 'iOS / iPadOS' : webusbEnv.isAndroid ? `Android ${webusbEnv.androidVersion || ''}` : 'Máy tính'}
+                </div>
+              </div>
+              <div className="rounded-xl bg-stone-50 border border-stone-200 p-2.5">
+                <div className="text-stone-500 font-semibold">Google Chrome</div>
+                <div className={`font-extrabold mt-0.5 ${webusbEnv.chromeMajor !== null && webusbEnv.chromeMajor <= 119 ? 'text-amber-700' : 'text-stone-800'}`}>
+                  {webusbEnv.chromeVersion ? `v${webusbEnv.chromeMajor}` : 'Không rõ'}
+                </div>
+              </div>
+            </div>
+
+            {webusbEnv.warnings.length > 0 && (
+              <div className="rounded-xl bg-amber-50 border border-amber-300 p-3.5 text-xs text-amber-950 space-y-1.5 leading-relaxed">
+                <div className="font-extrabold flex items-center gap-1.5 text-amber-900">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  Cảnh báo tương thích thiết bị hiện tại
+                </div>
+                {webusbEnv.warnings.map((w, i) => (
+                  <p key={i}>• {w}</p>
+                ))}
+              </div>
+            )}
+
+            {usbPrinterStatus.lastError && (
+              <div className="rounded-xl bg-red-50 border border-red-300 p-3.5 text-xs text-red-900 leading-relaxed">
+                <div className="font-extrabold mb-1">Lỗi WebUSB gần nhất:</div>
+                <p>{usbPrinterStatus.lastError}</p>
+              </div>
+            )}
+
+            {usbPrinterStatus.connected && (
+              <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs text-emerald-950 space-y-0.5 font-mono">
+                <div className="font-sans font-extrabold">Thiết bị đang giữ kết nối:</div>
+                <div>{usbPrinterStatus.deviceName}</div>
+                <div>
+                  Interface #{usbPrinterStatus.interfaceNumber} · Endpoint OUT #{usbPrinterStatus.endpointNumber}
+                  {usbPrinterStatus.printing ? ' · Đang in...' : ' · Sẵn sàng'}
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-3">
+              <button
+                type="button"
+                disabled={usbPrinterStatus.connecting}
+                onClick={() => void connectUsbPrinter()}
+                className="min-h-[48px] px-5 rounded-xl bg-[#9B1C1C] hover:bg-[#7F1D1D] disabled:opacity-60 text-white font-bold inline-flex items-center gap-2 cursor-pointer"
+              >
+                <PlugZap className="w-4 h-4" />
+                {usbPrinterStatus.connecting
+                  ? 'Đang mở hộp thoại USB...'
+                  : usbPrinterStatus.connected
+                    ? 'Đổi / Kết nối lại máy in USB'
+                    : 'Kết nối máy in USB'}
+              </button>
+              {usbPrinterStatus.connected && (
+                <button
+                  type="button"
+                  onClick={() => void disconnectUsbPrinter()}
+                  className="min-h-[48px] px-5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 font-bold inline-flex items-center gap-2 cursor-pointer"
+                >
+                  <Plug className="w-4 h-4" />
+                  Ngắt kết nối
+                </button>
+              )}
+            </div>
+
+            <label className="flex items-start gap-2.5 text-sm font-semibold text-stone-800 cursor-pointer pt-1 border-t border-stone-100">
+              <input
+                type="checkbox"
+                checked={isPrintStation}
+                onChange={(e) => setPrintStationEnabled(e.target.checked)}
+                className="w-4 h-4 mt-0.5 accent-[#9B1C1C]"
+              />
+              <span>
+                Dùng thiết bị này làm <strong>Trạm in tự động (Print Station)</strong>
+                <span className="block text-xs font-normal text-stone-500 mt-0.5">
+                  Chỉ <strong>BẬT</strong> trên Chrome máy POS iPOS iAP200 (có cắm cáp USB iTP86). Trên iPhone / máy phục vụ hãy để <strong>TẮT</strong> để khi bấm in sẽ gửi lệnh vào Hàng đợi cho máy POS tự in.
+                </span>
+              </span>
+            </label>
+
+            {/* Hàng đợi in trực tiếp (Print Queue) */}
+            <div className="pt-2 border-t border-stone-100 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-extrabold text-sm text-stone-900">
+                  Hàng đợi in (Print Queue) — {printJobs.length} lệnh gần nhất
+                </div>
+                {printJobs.some((j) => j.status === 'done' || j.status === 'error') && (
+                  <button
+                    type="button"
+                    onClick={() => void clearDonePrintJobs()}
+                    className="text-xs font-bold text-stone-600 hover:text-[#9B1C1C] cursor-pointer"
+                  >
+                    Dọn lệnh đã in / lỗi
+                  </button>
+                )}
+              </div>
+
+              {printJobs.length === 0 ? (
+                <div className="rounded-xl bg-stone-50 border border-dashed border-stone-200 p-3 text-xs text-stone-500 text-center">
+                  Chưa có lệnh in nào trong hàng đợi. Khi chọn chế độ in mặc định là <strong>WebUSB trực tiếp</strong> và bấm in từ iPhone, lệnh sẽ hiện tại đây và tự động in trên máy POS iAP200.
+                </div>
+              ) : (
+                <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                  {printJobs.slice(0, 15).map((job) => (
+                    <div
+                      key={job.id}
+                      className="rounded-xl border border-stone-200 bg-stone-50/70 px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-extrabold text-stone-900 flex items-center gap-1.5 flex-wrap">
+                          <span>{job.order.tableName}</span>
+                          <span className="font-semibold text-stone-500">
+                            · {job.kind === 'kitchen_batch' ? 'Phiếu bếp' : job.kind === 'provisional' ? 'Tạm tính' : 'Hóa đơn'} ({job.paperWidth}mm)
+                          </span>
+                          <span className="text-[11px] font-semibold text-stone-500">
+                            · từ {job.requestedFrom}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-stone-500">
+                          {job.requestedBy} · {formatDateTimeVN(job.createdAt)}
+                        </div>
+                        {job.errorMessage && (
+                          <div className="text-[11px] font-semibold text-red-700 mt-0.5">{job.errorMessage}</div>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${
+                            job.status === 'done'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : job.status === 'printing'
+                                ? 'bg-blue-100 text-blue-800'
+                                : job.status === 'error'
+                                  ? 'bg-red-100 text-red-800'
+                                  : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {job.status === 'done'
+                            ? 'Đã in'
+                            : job.status === 'printing'
+                              ? 'Đang in'
+                              : job.status === 'error'
+                                ? 'Lỗi'
+                                : 'Chờ in'}
+                        </span>
+                        {job.status === 'error' && (
+                          <button
+                            type="button"
+                            onClick={() => void retryPrintJob(job.id)}
+                            className="px-2 py-1 rounded-lg bg-white border border-stone-300 text-stone-800 font-bold hover:bg-stone-100 cursor-pointer"
+                          >
+                            In lại
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 

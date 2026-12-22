@@ -71,7 +71,7 @@ service cloud.firestore {
         (!('printerIp' in data) || (data.printerIp is string && data.printerIp.size() <= 64)) &&
         (!('printerPort' in data) || (data.printerPort is number && data.printerPort >= 1 && data.printerPort <= 65535)) &&
         (!('printerMac' in data) || (data.printerMac is string && data.printerMac.size() <= 32)) &&
-        (!('printerMode' in data) || (data.printerMode in ['airprint', 'lan_bridge', 'usb_queue'])) &&
+        (!('printerMode' in data) || (data.printerMode in ['airprint', 'webusb', 'lan_bridge'])) &&
         (!('printerAutoCut' in data) || (data.printerAutoCut is bool));
     }
 
@@ -152,6 +152,19 @@ service cloud.firestore {
         data.createdAt is string && data.createdAt.size() <= 40;
     }
 
+    function isValidPrintJob(data) {
+      return data.keys().hasAll(['id', 'kind', 'order', 'paperWidth', 'printedAt', 'requestedBy', 'requestedFrom', 'status', 'createdAt', 'updatedAt']) &&
+        data.id is string && isValidId(data.id) &&
+        data.kind in ['provisional', 'receipt', 'kitchen_batch'] &&
+        data.paperWidth in ['58', '80'] &&
+        data.status in ['pending', 'printing', 'done', 'error'] &&
+        data.requestedBy is string && data.requestedBy.size() <= 80 &&
+        data.requestedFrom is string && data.requestedFrom.size() <= 80 &&
+        data.printedAt is string && data.printedAt.size() <= 40 &&
+        data.createdAt is string && data.createdAt.size() <= 40 &&
+        data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
     function isValidShiftClose(data) {
       return data.keys().hasAll(['id', 'dateKey', 'staffName', 'billCount', 'totalRevenue', 'createdAt']) &&
         data.id is string && isValidId(data.id) &&
@@ -204,12 +217,6 @@ service cloud.firestore {
         allow delete: if isValidId(workspaceId) && isValidId(tableId) && isWorkspaceMember(workspaceId);
       }
 
-      match /printJobs/{jobId} {
-        allow read, delete: if isWorkspaceMember(workspaceId);
-        allow create, update: if isValidId(jobId) && isWorkspaceMember(workspaceId) &&
-          incoming().status in ['pending', 'printing', 'error'];
-      }
-
       match /orders/{orderId} {
         allow get: if isValidId(workspaceId) && isValidId(orderId) && isWorkspaceMember(workspaceId);
         allow list: if isWorkspaceMember(workspaceId);
@@ -236,6 +243,13 @@ service cloud.firestore {
         allow list: if isWorkspaceMember(workspaceId);
         allow create: if isValidId(workspaceId) && isValidId(shiftId) && isWorkspaceMember(workspaceId) && isValidShiftClose(incoming());
         allow update, delete: if false;
+      }
+
+      match /printJobs/{jobId} {
+        allow get: if isValidId(workspaceId) && isValidId(jobId) && isWorkspaceMember(workspaceId);
+        allow list: if isWorkspaceMember(workspaceId);
+        allow create, update: if isValidId(workspaceId) && isValidId(jobId) && isWorkspaceMember(workspaceId) && isValidPrintJob(incoming());
+        allow delete: if isValidId(workspaceId) && isValidId(jobId) && isWorkspaceMember(workspaceId);
       }
     }
   }

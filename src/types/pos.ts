@@ -11,7 +11,7 @@ export const ROLE_LABELS: Record<UserRole, string> = {
 };
 
 export type PaperWidth = '58' | '80';
-export type PrintMode = 'airprint' | 'lan_bridge' | 'usb_queue';
+export type PrintMode = 'airprint' | 'webusb' | 'lan_bridge';
 
 export interface RestaurantSettings {
   name: string;
@@ -220,6 +220,38 @@ export interface PrintPayload {
   paperWidthOverride?: PaperWidth;
   settingsOverride?: Partial<RestaurantSettings>;
   isTest?: boolean;
+}
+
+export type PrintJobStatus = 'pending' | 'printing' | 'done' | 'error';
+
+export interface PrintJob {
+  id: string;
+  kind: 'provisional' | 'receipt' | 'kitchen_batch';
+  order: Order;
+  batch?: OrderBatch;
+  paperWidth: PaperWidth;
+  printedAt: string;
+  requestedBy: string;
+  requestedFrom: string;
+  isTest?: boolean;
+  status: PrintJobStatus;
+  errorMessage?: string;
+  claimedBy?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface USBPrinterStatus {
+  connected: boolean;
+  connecting: boolean;
+  printing: boolean;
+  deviceName?: string;
+  vendorId?: number;
+  productId?: number;
+  interfaceNumber?: number;
+  endpointNumber?: number;
+  lastError?: string;
+  lastConnectedAt?: string;
 }
 
 export interface POSBackupData {
