@@ -309,6 +309,7 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
   const usbHandleRef = useRef<ClaimedUSBHandle | null>(null);
   const processingPrintRef = useRef<boolean>(false);
+  const handledPrintJobIdsRef = useRef<Set<string>>(new Set());
   const stationIdRef = useRef<string>(getLocalStationId());
   const isPrintStationRef = useRef<boolean>(isPrintStation);
   isPrintStationRef.current = isPrintStation;
@@ -1147,7 +1148,7 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (syncModeRef.current === 'firebase' && auth.currentUser) {
         try {
           await setDoc(doc(db, `workspaces/${WORKSPACE_ID}/printJobs`, job.id), stripUndefined(job));
-          pushToast('Đã gửi lệnh in vào Hàng đợi máy POS iAP200.', 'success');
+          pushToast(`Đã gửi lệnh in ${job.order.tableName} (#${job.order.code}) lên máy POS.`, 'success');
           return job;
         } catch (err) {
           pushToast(`Không gửi được lệnh in vào hàng đợi: ${err instanceof Error ? err.message : String(err)}`, 'danger');
@@ -1164,12 +1165,15 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (jobId: string) => {
       const job = printJobs.find((j) => j.id === jobId);
       if (!job) return;
+      const retryNow = new Date().toISOString();
+      handledPrintJobIdsRef.current.delete(job.id);
       const updated: PrintJob = {
         ...job,
         status: 'pending',
         errorMessage: undefined,
         claimedBy: undefined,
-        updatedAt: new Date().toISOString(),
+        createdAt: retryNow,
+        updatedAt: retryNow,
       };
       if (syncModeRef.current === 'firebase' && auth.currentUser) {
         await setDoc(doc(db, `workspaces/${WORKSPACE_ID}/printJobs`, job.id), stripUndefined(updated));
@@ -1199,12 +1203,22 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const handle = usbHandleRef.current;
     if (!handle) return;
 
+    const maxAgeMs = 15 * 60 * 1000; // Bỏ qua lệnh treo quá 15 phút để tránh in lại hóa đơn cũ
+    const nowMs = Date.now();
     const pendingJobs = printJobs
-      .filter((j) => j.status === 'pending' && Boolean(j.order))
-      .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+      .filter((j) => {
+        if (j.status !== 'pending' || !j.order) return false;
+        if (handledPrintJobIdsRef.current.has(j.id)) return false;
+        const createdMs = Date.parse(String(j.createdAt || ''));
+        if (Number.isFinite(createdMs) && nowMs - createdMs > maxAgeMs) return false;
+        return true;
+      })
+      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
     if (pendingJobs.length === 0) return;
 
+    // Ưu tiên in lệnh mới nhất vừa gửi từ điện thoại / thiết bị khác
     const job = pendingJobs[0];
+    handledPrintJobIdsRef.current.add(job.id);
     processingPrintRef.current = true;
     setUsbPrinterStatus((prev) => ({ ...prev, printing: true }));
 
@@ -1217,7 +1231,7 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updatedAt: startIso,
       };
       if (syncModeRef.current === 'firebase' && auth.currentUser) {
-        await setDoc(doc(db, `workspaces/${WORKSPACE_ID}/printJobs`, job.id), stripUndefined(printingJob)).catch(() => {});
+        await setDoc(doc(db, `workspaces/${WORKSPACE_ID}/printJobs`, job.id), stripUndefined(printingJob)).catch((e) => console.warn('Không cập nhật được trạng thái printing:', e));
       } else {
         setPrintJobs((prev) => prev.map((j) => (j.id === job.id ? printingJob : j)));
       }
@@ -1242,7 +1256,7 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           updatedAt: new Date().toISOString(),
         };
         if (syncModeRef.current === 'firebase' && auth.currentUser) {
-          await setDoc(doc(db, `workspaces/${WORKSPACE_ID}/printJobs`, job.id), stripUndefined(doneJob)).catch(() => {});
+          await setDoc(doc(db, `workspaces/${WORKSPACE_ID}/printJobs`, job.id), stripUndefined(doneJob)).catch((e) => { console.warn('Không cập nhật được trạng thái done:', e); pushToast('Đã in xong nhưng chưa cập nhật được trạng thái hàng đợi lên Firebase.', 'warning'); });
         } else {
           setPrintJobs((prev) => prev.map((j) => (j.id === job.id ? doneJob : j)));
         }
@@ -1256,7 +1270,7 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           updatedAt: new Date().toISOString(),
         };
         if (syncModeRef.current === 'firebase' && auth.currentUser) {
-          await setDoc(doc(db, `workspaces/${WORKSPACE_ID}/printJobs`, job.id), stripUndefined(errJob)).catch(() => {});
+          await setDoc(doc(db, `workspaces/${WORKSPACE_ID}/printJobs`, job.id), stripUndefined(errJob)).catch((e) => console.warn('Không cập nhật được trạng thái error:', e));
         } else {
           setPrintJobs((prev) => prev.map((j) => (j.id === job.id ? errJob : j)));
         }

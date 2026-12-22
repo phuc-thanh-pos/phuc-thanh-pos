@@ -416,18 +416,63 @@ function loadImageOptional(url?: string, timeoutMs = 1500): Promise<HTMLImageEle
   });
 }
 
-function formatUnitPriceShort(price: number, currency: string): string {
-  if (price >= 1000) {
-    const thousands = price / 1000;
-    if (Number.isInteger(thousands)) return `${thousands}K`;
-    return `${thousands.toFixed(1).replace('.', ',').replace(/,0$/, '')}K`;
+function formatCommaNumber(amount: number): string {
+  const n = Math.round(Number(amount) || 0);
+  return n.toLocaleString('en-US');
+}
+
+function formatDateShortVN(iso?: string): string {
+  const d = iso ? new Date(iso) : new Date();
+  if (Number.isNaN(d.getTime())) return '';
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yyyy = d.getFullYear();
+  return `${dd}/${mm}/${yyyy}`;
+}
+
+function formatDateKitchenVN(iso?: string): string {
+  const d = iso ? new Date(iso) : new Date();
+  if (Number.isNaN(d.getTime())) return '';
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = d.getMonth() + 1;
+  const yyyy = d.getFullYear();
+  return `${dd} thg ${mm}, ${yyyy}`;
+}
+
+function formatTimeShortVN(iso?: string): string {
+  const d = iso ? new Date(iso) : new Date();
+  if (Number.isNaN(d.getTime())) return '';
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mi = String(d.getMinutes()).padStart(2, '0');
+  return `${hh}:${mi}`;
+}
+
+function extractBillNumber(code: string): string {
+  const digits = code.replace(/\D+/g, '');
+  if (digits.length >= 4) return digits.slice(-6);
+  return code;
+}
+
+function guessUnitLabel(name: string, hasCombo?: boolean): string {
+  const lower = name.toLowerCase();
+  if (hasCombo || lower.includes('lẩu') || lower.includes('lau') || lower.includes('gỏi') || lower.includes('goi') || lower.includes('combo') || lower.includes('bò nhúng')) {
+    return 'PHAN';
   }
-  return formatVND(price, currency);
+  if (lower.includes('lon') || lower.includes('bia') || lower.includes('pepsi') || lower.includes('coca') || lower.includes('sting')) {
+    return 'LON';
+  }
+  if (lower.includes('chai') || lower.includes('nước suối') || lower.includes('suối')) {
+    return 'CHAI';
+  }
+  if (lower.includes('ly') || lower.includes('trà') || lower.includes('nước')) {
+    return 'LY';
+  }
+  return 'MON';
 }
 
 type DrawOp = (ctx: CanvasRenderingContext2D, y: number) => number;
 
-// Tạo canvas bitmap sắc nét, chuẩn khổ giấy 80mm (576 dots) hoặc 58mm (384 dots)
+// Tạo canvas bitmap sắc nét theo form mẫu iPOS (bảng kẻ ô đen liền nét, chuẩn 80mm = 576 dots / 58mm = 384 dots)
 export async function renderReceiptToCanvas(
   payload: PrintPayload,
   settings: RestaurantSettings,
@@ -435,10 +480,10 @@ export async function renderReceiptToCanvas(
   const activeSettings = payload.settingsOverride ? { ...settings, ...payload.settingsOverride } : settings;
   const paperWidth: PaperWidth = payload.paperWidthOverride || activeSettings.paperWidth || '80';
   const width = paperWidth === '58' ? 384 : 576;
-  const padX = paperWidth === '58' ? 8 : 14;
+  const padX = paperWidth === '58' ? 6 : 12;
   const contentW = width - padX * 2;
   const fontFamily = '"Roboto", "Arial", "DejaVu Sans", sans-serif';
-  const scale = paperWidth === '58' ? 0.85 : 1;
+  const scale = paperWidth === '58' ? 0.78 : 1;
 
   const measureCanvas = document.createElement('canvas');
   measureCanvas.width = width;
@@ -455,14 +500,13 @@ export async function renderReceiptToCanvas(
     const weight = opts.weight || '700';
     mctx.font = `${weight} ${px}px ${fontFamily}`;
     const wrapped = wrapText(mctx, text, opts.maxW ?? contentW);
-    const lineH = Math.round(px * 1.28);
+    const lineH = Math.round(px * 1.25);
     ops.push((ctx, y) => {
       ctx.font = `${weight} ${px}px ${fontFamily}`;
       ctx.fillStyle = '#000000';
       ctx.textBaseline = 'top';
       ctx.textAlign = opts.align || 'left';
-      const x =
-        opts.align === 'center' ? width / 2 : opts.align === 'right' ? width - padX : padX;
+      const x = opts.align === 'center' ? width / 2 : opts.align === 'right' ? width - padX : padX;
       let cy = y;
       for (const ln of wrapped) {
         ctx.fillText(ln, x, cy);
@@ -475,36 +519,37 @@ export async function renderReceiptToCanvas(
   const addPair = (
     left: string,
     right: string,
-    opts: { size: number; weight?: string; gapAfter?: number } = { size: 22 },
+    opts: { size: number; weight?: string; gapAfter?: number; leftWeight?: string; rightWeight?: string } = { size: 21 },
   ) => {
     const px = Math.round(opts.size * scale);
-    const weight = opts.weight || '700';
-    const lineH = Math.round(px * 1.3);
+    const lw = opts.leftWeight || opts.weight || '700';
+    const rw = opts.rightWeight || opts.weight || '700';
+    const lineH = Math.round(px * 1.28);
     ops.push((ctx, y) => {
-      ctx.font = `${weight} ${px}px ${fontFamily}`;
       ctx.fillStyle = '#000000';
       ctx.textBaseline = 'top';
+      ctx.font = `${lw} ${px}px ${fontFamily}`;
       ctx.textAlign = 'left';
       ctx.fillText(left, padX, y);
+      ctx.font = `${rw} ${px}px ${fontFamily}`;
       ctx.textAlign = 'right';
       ctx.fillText(right, width - padX, y);
       return y + lineH + (opts.gapAfter ?? 2);
     });
   };
 
-  const addDivider = (style: 'dashed' | 'solid' = 'dashed', thickness = 2, gap = 8) => {
+  const addMetaColumns = (left: string, right: string, size = 20, gapAfter = 2) => {
+    const px = Math.round(size * scale);
+    const lineH = Math.round(px * 1.28);
+    const rightColX = padX + Math.round(contentW * 0.56);
     ops.push((ctx, y) => {
-      const cy = y + Math.round(gap / 2);
-      ctx.strokeStyle = '#000000';
-      ctx.lineWidth = thickness;
-      ctx.beginPath();
-      if (style === 'dashed') ctx.setLineDash([8, 6]);
-      else ctx.setLineDash([]);
-      ctx.moveTo(padX, cy);
-      ctx.lineTo(width - padX, cy);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      return y + gap + thickness;
+      ctx.fillStyle = '#000000';
+      ctx.textBaseline = 'top';
+      ctx.font = `700 ${px}px ${fontFamily}`;
+      ctx.textAlign = 'left';
+      ctx.fillText(left, padX, y);
+      ctx.fillText(right, rightColX, y);
+      return y + lineH + gapAfter;
     });
   };
 
@@ -522,84 +567,185 @@ export async function renderReceiptToCanvas(
       return y + drawH + 4;
     });
     if (caption) {
-      addLine(caption, { size: 18, weight: '700', align: 'center', gapAfter: 4 });
+      addLine(caption, { size: 17, weight: '700', align: 'center', gapAfter: 4 });
     }
+  };
+
+  const drawBorderedRow = (
+    cols: number[],
+    cells: Array<{ lines: string[]; align: 'left' | 'center' | 'right'; weight?: string }>,
+    opts: { px: number; padY: number; padXCell: number; drawTop: boolean; strokeW?: number },
+  ) => {
+    const lineH = Math.round(opts.px * 1.24);
+    const maxLines = Math.max(1, ...cells.map((c) => c.lines.length));
+    const rowH = maxLines * lineH + opts.padY * 2;
+    const strokeW = opts.strokeW ?? 1.8;
+
+    ops.push((ctx, y) => {
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = strokeW;
+      ctx.setLineDash([]);
+
+      // Viền ngang trên (chỉ vẽ ở dòng đầu / header)
+      if (opts.drawTop) {
+        ctx.beginPath();
+        ctx.moveTo(padX, y);
+        ctx.lineTo(padX + contentW, y);
+        ctx.stroke();
+      }
+
+      // Viền ngang dưới
+      ctx.beginPath();
+      ctx.moveTo(padX, y + rowH);
+      ctx.lineTo(padX + contentW, y + rowH);
+      ctx.stroke();
+
+      // Viền dọc trái + giữa + phải
+      let cx = padX;
+      ctx.beginPath();
+      ctx.moveTo(cx, y);
+      ctx.lineTo(cx, y + rowH);
+      for (let i = 0; i < cols.length; i++) {
+        cx += cols[i];
+        ctx.moveTo(cx, y);
+        ctx.lineTo(cx, y + rowH);
+      }
+      ctx.stroke();
+
+      // Nội dung chữ từng ô
+      cx = padX;
+      ctx.fillStyle = '#000000';
+      ctx.textBaseline = 'top';
+      for (let i = 0; i < cols.length; i++) {
+        const cell = cells[i];
+        const colW = cols[i];
+        ctx.font = `${cell.weight || '700'} ${opts.px}px ${fontFamily}`;
+        ctx.textAlign = cell.align;
+        const tx =
+          cell.align === 'center'
+            ? cx + colW / 2
+            : cell.align === 'right'
+              ? cx + colW - opts.padXCell
+              : cx + opts.padXCell;
+        const totalTextH = cell.lines.length * lineH;
+        const startTextY = y + Math.round((rowH - totalTextH) / 2);
+        cell.lines.forEach((ln, idx) => {
+          ctx.fillText(ln, tx, startTextY + idx * lineH);
+        });
+        cx += colW;
+      }
+
+      return y + rowH;
+    });
   };
 
   const { kind, order, batch, printedAt, isTest } = payload;
 
   if (kind === 'kitchen_batch' && batch) {
+    // ============================================================
+    // FORM PHIẾU ĐẶT ĐỒ (BẾP) — GIỐNG MẪU iPOS
+    // ============================================================
+    const visibleItems = batch.items.filter((i) => !i.cancelled);
+    const totalQty = visibleItems.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0);
+
     addSpacer(8);
     addLine(
-      isTest ? `PHIẾU BẾP THỬ (${paperWidth}MM)` : `PHIẾU BẾP — ĐỢT ${batch.batchNumber}`,
-      { size: 30, weight: '900', align: 'center', gapAfter: 2 },
+      isTest ? 'PHIẾU ĐẶT ĐỒ (IN THỬ)' : batch.type === 'add_on' ? 'PHIẾU ĐẶT ĐỒ (GỌI THÊM)' : 'PHIẾU ĐẶT ĐỒ',
+      { size: 28, weight: '900', align: 'center', gapAfter: 4 },
     );
-    addLine(batch.type === 'add_on' ? '★ GỌI THÊM ★' : 'ĐƠN MỚI', {
-      size: 26,
-      weight: '900',
-      align: 'center',
-      gapAfter: 4,
+    addLine(order.tableName.toUpperCase(), { size: 28, weight: '900', align: 'center', gapAfter: 8 });
+
+    addPair(`Giờ : ${formatTimeShortVN(batch.sentAt)}`, `Ngày: ${formatDateKitchenVN(batch.sentAt)}`, {
+      size: 21,
+      weight: '700',
+      gapAfter: 2,
     });
-    addLine(order.tableName, { size: 40, weight: '900', align: 'center', gapAfter: 6 });
-    addDivider('dashed', 3, 10);
-
-    addLine(`Giờ gửi: ${formatTimeVN(batch.sentAt)} — ${formatDateTimeVN(batch.sentAt).split(' ')[1] || ''}`, { size: 22, weight: '700' });
-    addLine(`Nhân viên: ${batch.staffName}`, { size: 22, weight: '700' });
-    addLine(`Mã bill: ${order.code}`, { size: 22, weight: '700' });
+    addLine(`Nhân viên: ${batch.staffName}`, { size: 21, weight: '700', gapAfter: 2 });
+    addLine(`Số thứ tự: ${batch.batchNumber} (SL : ${totalQty})`, { size: 21, weight: '700', gapAfter: 4 });
     if (order.note) {
-      addLine(`Ghi chú bàn: ${order.note}`, { size: 23, weight: '900', gapAfter: 4 });
+      addLine(`Ghi chú bàn: ${order.note}`, { size: 21, weight: '900', gapAfter: 4 });
     }
-    addDivider('dashed', 3, 12);
+    addSpacer(4);
 
-    for (const it of batch.items.filter((i) => !i.cancelled)) {
-      addLine(`${it.quantity} x ${it.name}`, { size: 28, weight: '900', gapAfter: 2 });
+    // Bảng 3 cột kẻ ô: Tên món | SL | ĐVT
+    const colName = Math.round(contentW * 0.68);
+    const colQty = Math.round(contentW * 0.13);
+    const colUnit = contentW - colName - colQty;
+    const cols = [colName, colQty, colUnit];
+    const px = Math.round(21 * scale);
+    const cellPadX = paperWidth === '58' ? 5 : 8;
+
+    drawBorderedRow(
+      cols,
+      [
+        { lines: ['Tên món'], align: 'center', weight: '900' },
+        { lines: ['SL'], align: 'center', weight: '900' },
+        { lines: ['ĐVT'], align: 'center', weight: '900' },
+      ],
+      { px, padY: Math.round(7 * scale), padXCell: cellPadX, drawTop: true },
+    );
+
+    for (const it of visibleItems) {
+      mctx.font = `700 ${px}px ${fontFamily}`;
+      const nameLines: string[] = [...wrapText(mctx, it.name, colName - cellPadX * 2)];
       if (it.comboDetails && it.comboDetails.length > 0) {
         for (const d of it.comboDetails) {
-          addLine(`  • ${d}`, { size: 21, weight: '700', gapAfter: 1 });
+          nameLines.push(...wrapText(mctx, `  - ${d}`, colName - cellPadX * 2));
         }
       }
       if (it.note) {
-        addLine(`  → ${it.note}`, { size: 24, weight: '900', gapAfter: 4 });
+        nameLines.push(...wrapText(mctx, `  → ${it.note}`, colName - cellPadX * 2));
       }
-      addSpacer(6);
+
+      const unitText = guessUnitLabel(it.name, Boolean(it.comboDetails && it.comboDetails.length > 0));
+      drawBorderedRow(
+        cols,
+        [
+          { lines: nameLines, align: 'left', weight: '700' },
+          { lines: [String(it.quantity)], align: 'center', weight: '800' },
+          { lines: [unitText], align: 'center', weight: '700' },
+        ],
+        { px, padY: Math.round(7 * scale), padXCell: cellPadX, drawTop: false },
+      );
     }
 
-    addDivider('dashed', 3, 12);
-    addLine(`In lúc: ${formatDateTimeVN(printedAt)}`, { size: 20, weight: '700', align: 'center' });
+    addSpacer(10);
+    addLine(`Mã HĐ: #${order.code} — In lúc ${formatTimeShortVN(printedAt)}`, {
+      size: 17,
+      weight: '700',
+      align: 'center',
+      gapAfter: 4,
+    });
     addSpacer(14);
   } else {
-    // Hóa đơn khách / Phiếu tạm tính
-    const logoImg = await loadImageOptional(activeSettings.logoUrl);
+    // ============================================================
+    // FORM HÓA ĐƠN THANH TOÁN / TẠM TÍNH — GIỐNG MẪU iPOS
+    // ============================================================
     const qrImg = !isTest ? await loadImageOptional(activeSettings.qrCodeUrl) : null;
 
-    addSpacer(6);
-    if (logoImg) {
-      addImage(logoImg, paperWidth === '58' ? 76 : 96);
-    }
-    addLine(activeSettings.name.toUpperCase(), { size: 28, weight: '900', align: 'center', gapAfter: 2 });
-    if (activeSettings.slogan) {
-      addLine(activeSettings.slogan, { size: 19, weight: '700', align: 'center', gapAfter: 1 });
-    }
-    addLine(activeSettings.address, { size: 19, weight: '700', align: 'center', gapAfter: 1 });
-    addLine(`SĐT: ${activeSettings.phone}`, { size: 21, weight: '800', align: 'center', gapAfter: 6 });
-    addDivider('dashed', 2, 10);
+    addSpacer(8);
+    addLine(activeSettings.name.toUpperCase(), { size: 26, weight: '900', align: 'center', gapAfter: 2 });
+    addLine(`Địa chỉ: ${activeSettings.address}`, { size: 19, weight: '700', align: 'center', gapAfter: 10 });
 
-    addLine(
-      isTest
-        ? `PHIẾU IN THỬ — KHỔ ${paperWidth}MM`
-        : kind === 'provisional'
-          ? 'PHIẾU TẠM TÍNH – CHƯA PHẢI HÓA ĐƠN'
-          : 'HÓA ĐƠN THANH TOÁN',
-      { size: 24, weight: '900', align: 'center', gapAfter: 6 },
+    const titleText = isTest
+      ? `IN THỬ - HÓA ĐƠN THANH TOÁN`
+      : kind === 'provisional'
+        ? 'PHIẾU TẠM TÍNH – CHƯA PHẢI HÓA ĐƠN'
+        : 'HÓA ĐƠN THANH TOÁN';
+
+    addLine(titleText, { size: 28, weight: '900', align: 'center', gapAfter: 2 });
+    addLine(`Số HĐ: ${extractBillNumber(order.code)}`, { size: 22, weight: '800', align: 'center', gapAfter: 10 });
+
+    addMetaColumns(`Mã HĐ: #${order.code}`, `TN: ${order.staffName}`, 20, 2);
+    addMetaColumns(`Bàn: ${order.tableName}`, `Ngày: ${formatDateShortVN(order.createdAt)}`, 20, 2);
+    addMetaColumns(
+      `Giờ vào: ${formatTimeShortVN(order.createdAt)}`,
+      `Giờ ra: ${formatTimeShortVN(order.closedAt || printedAt)}`,
+      20,
+      6,
     );
 
-    addPair(`Bàn: ${order.tableName}`, `Khách: ${order.guestCount || '-'}`, { size: 21, weight: '800' });
-    addPair(`Mã: ${order.code}`, `NV: ${order.staffName}`, { size: 20, weight: '700' });
-    addLine(`Giờ vào: ${formatDateTimeVN(order.createdAt)}`, { size: 20, weight: '700' });
-    addLine(`Giờ in: ${formatDateTimeVN(printedAt)}`, { size: 20, weight: '700', gapAfter: 4 });
-    addDivider('dashed', 2, 10);
-
-    // Gộp món giống PrintArea.tsx
+    // Gộp món giống nhau
     const activeItems: { name: string; qty: number; price: number }[] = [];
     for (const b of order.batches) {
       for (const it of b.items) {
@@ -610,52 +756,47 @@ export async function renderReceiptToCanvas(
       }
     }
 
-    // Header bảng món
-    const colNameW = Math.round(contentW * 0.50);
-    const colQtyX = padX + colNameW + Math.round(contentW * 0.12);
-    const colPriceX = padX + colNameW + Math.round(contentW * 0.28);
-    const colTotalX = width - padX;
-    const tblPx = Math.round(20 * scale);
-    const tblLineH = Math.round(tblPx * 1.3);
+    // Bảng 5 cột kẻ ô đen liền nét: STT | Tên món | SL | Đơn giá | Thành tiền
+    const colStt = Math.round(contentW * 0.085);
+    const colQty = Math.round(contentW * 0.085);
+    const colPrice = Math.round(contentW * 0.19);
+    const colTotal = Math.round(contentW * 0.21);
+    const colName = contentW - colStt - colQty - colPrice - colTotal;
+    const cols = [colStt, colName, colQty, colPrice, colTotal];
+    const hdrPx = Math.round(19 * scale);
+    const rowPx = Math.round(20 * scale);
+    const cellPadX = paperWidth === '58' ? 4 : 6;
 
-    ops.push((ctx, y) => {
-      ctx.font = `900 ${tblPx}px ${fontFamily}`;
-      ctx.fillStyle = '#000000';
-      ctx.textBaseline = 'top';
-      ctx.textAlign = 'left';
-      ctx.fillText('Tên món', padX, y);
-      ctx.textAlign = 'right';
-      ctx.fillText('SL', colQtyX, y);
-      ctx.fillText('ĐG', colPriceX, y);
-      ctx.fillText('T.Tiền', colTotalX, y);
-      return y + tblLineH + 4;
-    });
-    addDivider('dashed', 1.5, 6);
+    drawBorderedRow(
+      cols,
+      [
+        { lines: ['STT'], align: 'center', weight: '900' },
+        { lines: ['Tên món'], align: 'center', weight: '900' },
+        { lines: ['SL'], align: 'center', weight: '900' },
+        { lines: ['Đơn giá'], align: 'center', weight: '900' },
+        { lines: ['Thành', 'tiền'], align: 'center', weight: '900' },
+      ],
+      { px: hdrPx, padY: Math.round(6 * scale), padXCell: cellPadX, drawTop: true },
+    );
 
     for (let i = 0; i < activeItems.length; i++) {
       const it = activeItems[i];
-      const nameStr = `${i + 1}. ${it.name}`;
-      mctx.font = `800 ${tblPx}px ${fontFamily}`;
-      const nameLines = wrapText(mctx, nameStr, colNameW - 6);
-      ops.push((ctx, y) => {
-        ctx.fillStyle = '#000000';
-        ctx.textBaseline = 'top';
-        ctx.font = `800 ${tblPx}px ${fontFamily}`;
-        ctx.textAlign = 'left';
-        nameLines.forEach((ln, idx) => ctx.fillText(ln, padX, y + idx * tblLineH));
-
-        ctx.textAlign = 'right';
-        ctx.fillText(String(it.qty), colQtyX, y);
-        ctx.font = `700 ${tblPx}px ${fontFamily}`;
-        ctx.fillText(formatUnitPriceShort(it.price, activeSettings.currency), colPriceX, y);
-        ctx.font = `800 ${tblPx}px ${fontFamily}`;
-        ctx.fillText(formatVND(it.qty * it.price, activeSettings.currency), colTotalX, y);
-
-        return y + Math.max(1, nameLines.length) * tblLineH + 4;
-      });
+      mctx.font = `700 ${rowPx}px ${fontFamily}`;
+      const nameLines = wrapText(mctx, it.name, colName - cellPadX * 2);
+      drawBorderedRow(
+        cols,
+        [
+          { lines: [String(i + 1)], align: 'center', weight: '700' },
+          { lines: nameLines, align: 'left', weight: '700' },
+          { lines: [String(it.qty)], align: 'center', weight: '700' },
+          { lines: [formatCommaNumber(it.price)], align: 'right', weight: '700' },
+          { lines: [formatCommaNumber(it.qty * it.price)], align: 'right', weight: '700' },
+        ],
+        { px: rowPx, padY: Math.round(6 * scale), padXCell: cellPadX, drawTop: false },
+      );
     }
 
-    addDivider('dashed', 2, 10);
+    addSpacer(8);
 
     const totals = calculateOrderTotals({
       batches: order.batches,
@@ -663,43 +804,76 @@ export async function renderReceiptToCanvas(
       discountValue: order.discountValue,
       surchargePercent: order.surchargePercent,
     });
+    const cur = activeSettings.currency || 'đ';
 
-    addPair('Tạm tính:', formatVND(totals.subtotal, activeSettings.currency), { size: 22, weight: '700' });
+    addPair('Thành tiền:', `${formatCommaNumber(totals.subtotal)} ${cur}`, {
+      size: 22,
+      weight: '900',
+      gapAfter: 2,
+    });
     if (totals.discountAmount > 0) {
       addPair(
         `Giảm giá${order.discountType === 'percent' ? ` (${order.discountValue}%)` : ''}:`,
-        `-${formatVND(totals.discountAmount, activeSettings.currency)}`,
-        { size: 22, weight: '700' },
+        `-${formatCommaNumber(totals.discountAmount)} ${cur}`,
+        { size: 21, weight: '700', gapAfter: 2 },
       );
     }
     if (totals.surchargeAmount > 0) {
-      addPair(`Phụ thu (${order.surchargePercent}%):`, `+${formatVND(totals.surchargeAmount, activeSettings.currency)}`, {
-        size: 22,
+      addPair(`Phụ thu (${order.surchargePercent}%):`, `+${formatCommaNumber(totals.surchargeAmount)} ${cur}`, {
+        size: 21,
         weight: '700',
+        gapAfter: 2,
       });
     }
 
-    addDivider('solid', 2, 8);
-    addPair('TỔNG CỘNG:', formatVND(totals.total, activeSettings.currency), { size: 30, weight: '900', gapAfter: 6 });
+    addSpacer(2);
+    addPair('Tổng tiền:', `${formatCommaNumber(totals.total)} ${cur}`, {
+      size: 28,
+      weight: '900',
+      gapAfter: 4,
+    });
 
     if (kind === 'receipt' && order.payments.length > 0) {
-      addDivider('dashed', 1.5, 8);
+      let totalReceived = 0;
+      let totalChange = 0;
+      let hasCashDetail = false;
       for (const p of order.payments) {
-        const label = p.method === 'cash' ? 'Tiền mặt:' : p.method === 'transfer' ? 'Chuyển khoản:' : 'Thẻ:';
-        addPair(label, formatVND(p.amount, activeSettings.currency), { size: 20, weight: '700' });
+        const label =
+          p.method === 'cash'
+            ? 'Thanh toán tiền mặt'
+            : p.method === 'transfer'
+              ? 'Chuyển khoản'
+              : 'Thanh toán thẻ';
+        addPair(label, `${formatCommaNumber(p.amount)} ${cur}`, { size: 21, weight: '700', gapAfter: 2 });
+        if (typeof p.received === 'number' && p.received > 0) {
+          totalReceived += p.received;
+          hasCashDetail = true;
+        } else {
+          totalReceived += p.amount;
+        }
+        if (typeof p.change === 'number' && p.change > 0) {
+          totalChange += p.change;
+        }
+      }
+      if (hasCashDetail || order.payments.some((p) => p.method === 'cash')) {
+        addPair('Đã nhận', `${formatCommaNumber(totalReceived)} ${cur}`, { size: 21, weight: '700', gapAfter: 2 });
+        addPair('Tiền thừa', `${formatCommaNumber(totalChange)} ${cur}`, { size: 21, weight: '700', gapAfter: 4 });
       }
     }
 
     if (qrImg) {
       addSpacer(8);
-      addImage(qrImg, paperWidth === '58' ? 180 : 220, 'Quét mã QR để chuyển khoản');
+      addImage(qrImg, paperWidth === '58' ? 160 : 200, 'Quét mã QR để chuyển khoản');
     }
 
-    addDivider('dashed', 2, 10);
+    addSpacer(14);
     addLine(
-      isTest ? `In thử WebUSB OK! (${paperWidth}mm — iPOS iTP86)` : activeSettings.thankYouNote,
-      { size: 20, weight: '700', align: 'center', gapAfter: 6 },
+      isTest ? `In thử WebUSB OK! (${paperWidth}mm — iPOS iTP86)` : activeSettings.thankYouNote || 'Cảm ơn Quý Khách',
+      { size: 22, weight: '900', align: 'center', gapAfter: 4 },
     );
+    if (activeSettings.phone) {
+      addLine(`Hotline: ${activeSettings.phone}`, { size: 18, weight: '700', align: 'center', gapAfter: 4 });
+    }
     addSpacer(14);
   }
 
