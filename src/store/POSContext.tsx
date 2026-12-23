@@ -4,12 +4,14 @@ import {
   collection,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
   query,
   setDoc,
   deleteDoc,
+  where,
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
@@ -48,6 +50,7 @@ import {
   DEFAULT_MENU_ITEMS,
   DEFAULT_SETTINGS,
   DEFAULT_TABLES,
+  DRINKS_TOBACCO_CATEGORY_IDS,
   createDefaultStaffUsers,
   ensureStaffUsersWithRecovery,
 } from '../data/seedData';
@@ -188,6 +191,7 @@ interface POSContextValue {
   completePayment: (orderId: string, payments: PaymentEntry[]) => Promise<Order | null>;
   cancelOrder: (orderId: string, reason: string) => Promise<void>;
   reopenPaidOrder: (orderId: string, reason: string) => Promise<void>;
+  deleteOrder: (orderId: string) => Promise<{ ok: boolean; error?: string }>;
   transferTable: (fromTableId: string, toTableId: string) => Promise<{ ok: boolean; error?: string }>;
   mergeTables: (sourceTableId: string, targetTableId: string) => Promise<{ ok: boolean; error?: string }>;
   splitItemsToTable: (
@@ -227,6 +231,7 @@ interface POSContextValue {
   importBackupJSON: (data: POSBackupData) => Promise<{ ok: boolean; error?: string }>;
   seedSampleBillsForReport: () => Promise<void>;
   clearSampleBills: () => Promise<number>;
+  seedDrinksAndTobacco: () => Promise<{ addedCategories: number; addedItems: number }>;
   resetDemoData: () => Promise<void>;
 }
 
@@ -2591,6 +2596,141 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return samplesToDelete.length;
   }, [commitLocal, syncMode, wsPath, recordAudit, pushToast]);
 
+  // Nạp các danh mục & món Bia, Nước Ngọt, Thuốc Lá còn thiếu (bỏ qua mục trùng id hoặc tên, không ghi đè giá cũ)
+  const seedDrinksAndTobacco = useCallback(async (): Promise<{
+    addedCategories: number;
+    addedItems: number;
+  }> => {
+    const targetCatIds = new Set<string>(DRINKS_TOBACCO_CATEGORY_IDS);
+    const seedCats = DEFAULT_CATEGORIES.filter((c) => targetCatIds.has(c.id));
+    const seedItems = DEFAULT_MENU_ITEMS.filter((m) => targetCatIds.has(m.categoryId));
+
+    let existingCats = [...stateRef.current.categories];
+    let existingItems = [...stateRef.current.menuItems];
+
+    const isCloud = syncMode === 'firebase' && Boolean(auth.currentUser);
+    if (isCloud) {
+      const [catSnap, itemSnap] = await Promise.all([
+        getDocs(collection(db, wsPath('categories'))),
+        getDocs(collection(db, wsPath('menuItems'))),
+      ]);
+      existingCats = catSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Category, 'id'>) }));
+      existingItems = itemSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MenuItem, 'id'>) }));
+    }
+
+    const catById = new Set(existingCats.map((c) => c.id));
+    const catIdByName = new Map(existingCats.map((c) => [c.name.trim().toLowerCase(), c.id]));
+
+    const resolvedCatId = new Map<string, string>();
+    const catsToAdd: Category[] = [];
+    for (const c of seedCats) {
+      const nameKey = c.name.trim().toLowerCase();
+      if (catById.has(c.id)) {
+        resolvedCatId.set(c.id, c.id);
+      } else if (catIdByName.has(nameKey)) {
+        resolvedCatId.set(c.id, catIdByName.get(nameKey)!);
+      } else {
+        catsToAdd.push({ id: c.id, name: c.name, order: c.order });
+        resolvedCatId.set(c.id, c.id);
+        catById.add(c.id);
+        catIdByName.set(nameKey, c.id);
+      }
+    }
+
+    const itemById = new Set(existingItems.map((m) => m.id));
+    const itemByName = new Set(existingItems.map((m) => m.name.trim().toLowerCase()));
+    const itemsToAdd: MenuItem[] = [];
+    for (const m of seedItems) {
+      const nameKey = m.name.trim().toLowerCase();
+      if (itemById.has(m.id) || itemByName.has(nameKey)) continue;
+      itemsToAdd.push({
+        ...m,
+        categoryId: resolvedCatId.get(m.categoryId) || m.categoryId,
+      });
+      itemById.add(m.id);
+      itemByName.add(nameKey);
+    }
+
+    if (catsToAdd.length === 0 && itemsToAdd.length === 0) {
+      pushToast('Tất cả danh mục và món Bia, Nước Ngọt, Thuốc Lá đã có sẵn.', 'info');
+      return { addedCategories: 0, addedItems: 0 };
+    }
+
+    if (isCloud) {
+      const batch = writeBatch(db);
+      for (const c of catsToAdd) {
+        batch.set(doc(db, wsPath('categories'), c.id), stripUndefined({ id: c.id, name: c.name, order: c.order }));
+      }
+      for (const m of itemsToAdd) {
+        batch.set(doc(db, wsPath('menuItems'), m.id), stripUndefined(m));
+      }
+      await batch.commit();
+    }
+
+    commitLocal({
+      categories: [...existingCats, ...catsToAdd],
+      menuItems: [...existingItems, ...itemsToAdd],
+    });
+    pushToast(
+      `Đã nạp ${catsToAdd.length} danh mục và ${itemsToAdd.length} món (Bia, Nước, Thuốc).`,
+      'success',
+    );
+    return { addedCategories: catsToAdd.length, addedItems: itemsToAdd.length };
+  }, [commitLocal, syncMode, wsPath, pushToast]);
+
+  // Xóa vĩnh viễn hóa đơn đã đóng (không sao lưu, không soft delete, không ghi auditLogs)
+  const deleteOrder = useCallback(
+    async (orderId: string): Promise<{ ok: boolean; error?: string }> => {
+      const target = stateRef.current.orders.find((o) => o.id === orderId);
+      if (!target) {
+        return { ok: false, error: 'Không tìm thấy hóa đơn cần xóa.' };
+      }
+      if (target.status === 'open') {
+        return { ok: false, error: 'Chỉ được xóa hóa đơn đã đóng.' };
+      }
+
+      const localAlertIds = stateRef.current.kitchenAlerts
+        .filter((a) => a.orderId === orderId)
+        .map((a) => a.id);
+
+      if (syncMode === 'firebase' && auth.currentUser) {
+        try {
+          await deleteDoc(doc(db, wsPath('orders'), orderId));
+          const alertIdsToDelete = new Set<string>(localAlertIds);
+          try {
+            const alertSnap = await getDocs(
+              query(collection(db, wsPath('kitchenAlerts')), where('orderId', '==', orderId)),
+            );
+            alertSnap.docs.forEach((d) => alertIdsToDelete.add(d.id));
+          } catch {
+            // Tiếp tục xóa các cảnh báo đã biết nếu truy vấn phụ lỗi
+          }
+          if (alertIdsToDelete.size > 0) {
+            const ids = Array.from(alertIdsToDelete);
+            const CHUNK_SIZE = 400;
+            for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
+              const batch = writeBatch(db);
+              for (const alertId of ids.slice(i, i + CHUNK_SIZE)) {
+                batch.delete(doc(db, wsPath('kitchenAlerts'), alertId));
+              }
+              await batch.commit();
+            }
+          }
+        } catch (err) {
+          const message = err instanceof Error ? err.message : 'Không thể xóa hóa đơn trên Firestore.';
+          return { ok: false, error: message };
+        }
+      }
+
+      commitLocal({
+        orders: stateRef.current.orders.filter((o) => o.id !== orderId),
+        kitchenAlerts: stateRef.current.kitchenAlerts.filter((a) => a.orderId !== orderId),
+      });
+      return { ok: true };
+    },
+    [commitLocal, syncMode, wsPath],
+  );
+
   const resetDemoData = useCallback(async () => {
     const users = await createDefaultStaffUsers();
     const fresh: PersistedState = {
@@ -2662,6 +2802,7 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       completePayment,
       cancelOrder,
       reopenPaidOrder,
+      deleteOrder,
       transferTable,
       mergeTables,
       splitItemsToTable,
@@ -2683,6 +2824,7 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       importBackupJSON,
       seedSampleBillsForReport,
       clearSampleBills,
+      seedDrinksAndTobacco,
       resetDemoData,
     }),
     [
@@ -2736,6 +2878,7 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       completePayment,
       cancelOrder,
       reopenPaidOrder,
+      deleteOrder,
       transferTable,
       mergeTables,
       splitItemsToTable,
@@ -2757,6 +2900,7 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       importBackupJSON,
       seedSampleBillsForReport,
       clearSampleBills,
+      seedDrinksAndTobacco,
       resetDemoData,
     ],
   );

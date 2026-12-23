@@ -230,7 +230,18 @@ export const PrintArea: React.FC = () => {
           {activeItems.map((it, idx) => (
             <tr key={idx}>
               <td style={{ ...cellBorder, textAlign: 'center', fontWeight: 700 }}>{idx + 1}</td>
-              <td style={{ ...cellBorder, textAlign: 'left', fontWeight: 700 }}>{it.name}</td>
+              <td
+                style={{
+                  ...cellBorder,
+                  textAlign: 'left',
+                  fontWeight: 700,
+                  fontSize: activePaperWidth === '58' ? 11 : 13,
+                  overflowWrap: 'anywhere',
+                  wordBreak: 'break-word',
+                }}
+              >
+                {it.name}
+              </td>
               <td style={{ ...cellBorder, textAlign: 'center', fontWeight: 700 }}>{it.qty}</td>
               <td style={{ ...cellBorder, textAlign: 'right', fontWeight: 700 }}>{formatCommaNumber(it.price)}</td>
               <td style={{ ...cellBorder, textAlign: 'right', fontWeight: 700 }}>{formatCommaNumber(it.qty * it.price)}</td>

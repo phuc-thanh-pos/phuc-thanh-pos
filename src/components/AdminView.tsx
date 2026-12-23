@@ -33,7 +33,7 @@ import {
   type TableInfo,
   type UserRole,
 } from '../types/pos';
-import { compressImageFile, formatDateTimeVN, formatVND, makeId } from '../utils/format';
+import { compressImageFile, formatDateTimeVN, formatVND, makeId, normalizeVietnamese } from '../utils/format';
 import { getWebUSBEnvironmentInfo } from '../utils/webusbPrinter';
 
 type AdminTab = 'shop' | 'printer' | 'menu' | 'tables' | 'staff' | 'logs' | 'system';
@@ -51,6 +51,7 @@ export const AdminView: React.FC = () => {
     upsertMenuItem,
     deleteMenuItem,
     toggleOutOfStock,
+    upsertCategory,
     upsertTable,
     deleteTable,
     upsertStaffUser,
@@ -71,6 +72,7 @@ export const AdminView: React.FC = () => {
     importBackupJSON,
     seedSampleBillsForReport,
     clearSampleBills,
+    seedDrinksAndTobacco,
     resetDemoData,
     pushToast,
   } = usePOS();
@@ -96,6 +98,10 @@ export const AdminView: React.FC = () => {
   const [menuCatFilter, setMenuCatFilter] = useState('all');
   const [editingItem, setEditingItem] = useState<MenuItem | null>(null);
   const [variantsText, setVariantsText] = useState('');
+  const [showAddCategory, setShowAddCategory] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [savingCategory, setSavingCategory] = useState(false);
+  const [seedingDrinks, setSeedingDrinks] = useState(false);
 
   // Quản lý bàn
   const [newTableName, setNewTableName] = useState('');
@@ -335,6 +341,57 @@ export const AdminView: React.FC = () => {
       variants: parsedVariants.length > 0 ? parsedVariants : undefined,
     });
     setEditingItem(null);
+  };
+
+  const handleSaveNewCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newCategoryName.trim();
+    if (!trimmed) {
+      pushToast('Vui lòng nhập tên danh mục.', 'warning');
+      return;
+    }
+    if (trimmed.length > 80) {
+      pushToast('Tên danh mục tối đa 80 ký tự.', 'warning');
+      return;
+    }
+    const duplicate = categories.some(
+      (c) => c.name.trim().toLowerCase() === trimmed.toLowerCase(),
+    );
+    if (duplicate) {
+      pushToast('Tên danh mục đã tồn tại.', 'warning');
+      return;
+    }
+    const baseSlug = normalizeVietnamese(trimmed).replace(/\s+/g, '-').slice(0, 56) || 'danh-muc';
+    let slug = baseSlug;
+    let suffix = 2;
+    const existingIds = new Set(categories.map((c) => c.id));
+    while (existingIds.has(slug)) {
+      slug = `${baseSlug.slice(0, 50)}-${suffix}`;
+      suffix += 1;
+    }
+    const maxOrder = categories.reduce((max, c) => (c.order > max ? c.order : max), 0);
+    setSavingCategory(true);
+    try {
+      await upsertCategory({ id: slug, name: trimmed, order: maxOrder + 1 });
+      pushToast(`Đã thêm danh mục "${trimmed}".`, 'success');
+      setNewCategoryName('');
+      setShowAddCategory(false);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Không thể thêm danh mục.', 'danger');
+    } finally {
+      setSavingCategory(false);
+    }
+  };
+
+  const handleSeedDrinksAndTobacco = async () => {
+    setSeedingDrinks(true);
+    try {
+      await seedDrinksAndTobacco();
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Không thể nạp danh mục Bia, Nước, Thuốc.', 'danger');
+    } finally {
+      setSeedingDrinks(false);
+    }
   };
 
   const handleDownloadBackup = () => {
@@ -959,14 +1016,38 @@ export const AdminView: React.FC = () => {
                 </option>
               ))}
             </select>
-            <button
-              type="button"
-              onClick={openNewMenuItem}
-              className="min-h-[42px] px-4 rounded-xl bg-[#9B1C1C] text-white text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              Thêm món mới
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {currentUser?.role === 'admin' && (
+                <button
+                  type="button"
+                  disabled={seedingDrinks}
+                  onClick={() => void handleSeedDrinksAndTobacco()}
+                  className="min-h-[42px] px-4 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-60 text-red-950 text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  {seedingDrinks ? 'Đang nạp...' : 'Nạp Bia, Nước, Thuốc'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setNewCategoryName('');
+                  setShowAddCategory(true);
+                }}
+                className="min-h-[42px] px-4 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-900 text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                Thêm danh mục
+              </button>
+              <button
+                type="button"
+                onClick={openNewMenuItem}
+                className="min-h-[42px] px-4 rounded-xl bg-[#9B1C1C] text-white text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                Thêm món mới
+              </button>
+            </div>
           </div>
 
           <div className="rounded-2xl bg-white border border-stone-200 divide-y divide-stone-100">
@@ -1121,6 +1202,48 @@ export const AdminView: React.FC = () => {
                   </button>
                 </div>
               </div>
+            </div>
+          )}
+
+          {showAddCategory && (
+            <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+              <form
+                onSubmit={(e) => void handleSaveNewCategory(e)}
+                className="w-full max-w-sm rounded-2xl bg-white p-5 space-y-3"
+              >
+                <h3 className="text-lg font-bold">Thêm danh mục mới</h3>
+                <div>
+                  <label className="block text-xs font-bold text-stone-600 mb-1">
+                    Tên danh mục (tối đa 80 ký tự)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    value={newCategoryName}
+                    onChange={(e) => setNewCategoryName(e.target.value)}
+                    placeholder="VD: Trà sữa, Tráng miệng..."
+                    autoFocus
+                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-stone-300"
+                  />
+                </div>
+                <div className="flex gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={savingCategory}
+                    onClick={() => setShowAddCategory(false)}
+                    className="flex-1 min-h-[44px] rounded-xl bg-stone-100 font-semibold cursor-pointer disabled:opacity-60"
+                  >
+                    Đóng
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingCategory}
+                    className="flex-1 min-h-[44px] rounded-xl bg-[#9B1C1C] text-white font-bold cursor-pointer disabled:opacity-60"
+                  >
+                    {savingCategory ? 'Đang lưu...' : 'Lưu danh mục'}
+                  </button>
+                </div>
+              </form>
             </div>
           )}
         </div>

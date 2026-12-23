@@ -97,7 +97,7 @@ export async function renderBill(p: PrintPayload, s: RestaurantSettings): Promis
     }
     let n = 0;
     for (const it of items.values()) {
-      text(`${++n}. ${it.name}`, 25, true);
+      text(`${++n}. ${it.name}`, 28, true);
       pair(`    ${it.qty} x ${money(it.price)}`, money(it.qty * it.price), 23);
     }
     rule();

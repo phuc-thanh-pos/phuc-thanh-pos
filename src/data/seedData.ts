@@ -38,7 +38,12 @@ export const DEFAULT_CATEGORIES: Category[] = [
   { id: 'oc-huong', name: 'Ốc hương', order: 14 },
   { id: 'mon-kho', name: 'Món khô', order: 15 },
   { id: 'tom', name: 'Tôm', order: 16 },
+  { id: 'bia-ruou', name: 'Bia & Rượu', order: 17 },
+  { id: 'nuoc-ngot', name: 'Nước Ngọt', order: 18 },
+  { id: 'thuoc-la', name: 'Thuốc Lá', order: 19 },
 ];
+
+export const DRINKS_TOBACCO_CATEGORY_IDS = ['bia-ruou', 'nuoc-ngot', 'thuoc-la'] as const;
 
 const HOTPOT_VARIANTS = [
   { label: '150K', price: 150000 },
@@ -188,6 +193,30 @@ export const DEFAULT_MENU_ITEMS: MenuItem[] = [
   { id: 'm_tom_4', name: 'Tôm nướng', categoryId: 'tom', price: 89000, outOfStock: false, order: 4 },
   { id: 'm_tom_5', name: 'Tôm hấp bia', categoryId: 'tom', price: 139000, outOfStock: false, order: 5 },
   { id: 'm_tom_6', name: 'Tôm hấp sả', categoryId: 'tom', price: 129000, outOfStock: false, order: 6 },
+
+  // BIA & RƯỢU
+  { id: 'm_bia_1', name: 'Bia Sài Gòn', categoryId: 'bia-ruou', price: 16000, unitLabel: 'lon', outOfStock: false, order: 1 },
+  { id: 'm_bia_2', name: 'Bia Tiger nâu', categoryId: 'bia-ruou', price: 20000, unitLabel: 'lon', outOfStock: false, order: 2 },
+  { id: 'm_bia_3', name: 'Bia Tiger bạc', categoryId: 'bia-ruou', price: 23000, unitLabel: 'lon', outOfStock: false, order: 3 },
+  { id: 'm_bia_4', name: 'Bia Tiger bạc lùn', categoryId: 'bia-ruou', price: 18000, unitLabel: 'lon', outOfStock: false, order: 4 },
+  { id: 'm_bia_5', name: 'Bia Heineken bạc', categoryId: 'bia-ruou', price: 25000, unitLabel: 'lon', outOfStock: false, order: 5 },
+  { id: 'm_bia_6', name: 'Bia Heineken bạc lùn', categoryId: 'bia-ruou', price: 21000, unitLabel: 'lon', outOfStock: false, order: 6 },
+  { id: 'm_bia_7', name: 'Rượu mơ (250ml)', categoryId: 'bia-ruou', price: 49000, outOfStock: false, order: 7 },
+  { id: 'm_bia_8', name: 'Rượu gạo nhà nấu (500ml)', categoryId: 'bia-ruou', price: 30000, outOfStock: false, order: 8 },
+  { id: 'm_bia_9', name: 'Bia hơi Hà Nội ken 1lit', categoryId: 'bia-ruou', price: 60000, outOfStock: false, order: 9 },
+
+  // NƯỚC NGỌT
+  { id: 'm_nuoc_1', name: 'Nước suối', categoryId: 'nuoc-ngot', price: 10000, outOfStock: false, order: 1 },
+  { id: 'm_nuoc_2', name: 'Coca', categoryId: 'nuoc-ngot', price: 15000, outOfStock: false, order: 2 },
+  { id: 'm_nuoc_3', name: 'Pepsi', categoryId: 'nuoc-ngot', price: 15000, outOfStock: false, order: 3 },
+  { id: 'm_nuoc_4', name: '7up', categoryId: 'nuoc-ngot', price: 15000, outOfStock: false, order: 4 },
+  { id: 'm_nuoc_5', name: 'Sting', categoryId: 'nuoc-ngot', price: 15000, outOfStock: false, order: 5 },
+
+  // THUỐC LÁ
+  { id: 'm_thuoc_1', name: 'Ba số Việt', categoryId: 'thuoc-la', price: 42000, outOfStock: false, order: 1 },
+  { id: 'm_thuoc_2', name: 'Sài Gòn bạc', categoryId: 'thuoc-la', price: 22000, outOfStock: false, order: 2 },
+  { id: 'm_thuoc_3', name: 'Mèo mi', categoryId: 'thuoc-la', price: 24000, outOfStock: false, order: 3 },
+  { id: 'm_thuoc_4', name: 'Mèo đỏ', categoryId: 'thuoc-la', price: 30000, outOfStock: false, order: 4 },
 ];
 
 export const DEFAULT_TABLES: TableInfo[] = Array.from({ length: 20 }, (_, i) => ({

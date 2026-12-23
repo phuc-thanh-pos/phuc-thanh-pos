@@ -221,7 +221,7 @@ service cloud.firestore {
         allow get: if isValidId(workspaceId) && isValidId(orderId) && isWorkspaceMember(workspaceId);
         allow list: if isWorkspaceMember(workspaceId);
         allow create, update: if isValidId(workspaceId) && isValidId(orderId) && isWorkspaceMember(workspaceId) && isValidOrder(incoming());
-        allow delete: if isValidId(workspaceId) && isValidId(orderId) && isWorkspaceOwner(workspaceId) && orderId.matches('^ord_demo_.*') && existing().code.matches('^PTDEMO-.*');
+        allow delete: if isValidId(workspaceId) && isValidId(orderId) && isWorkspaceMember(workspaceId) && existing().status != 'open';
       }
 
       match /kitchenAlerts/{alertId} {

@@ -1,19 +1,21 @@
 // Màn hình Lịch sử hóa đơn: tìm theo ngày, bàn, mã bill; xem lại, in lại; Admin mở lại bill đã thanh toán (có ghi nhật ký)
 import React, { useMemo, useState } from 'react';
-import { Eye, Printer, RotateCcw, Search } from 'lucide-react';
+import { Eye, Printer, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { usePOS } from '../store/POSContext';
 import type { Order } from '../types/pos';
 import { formatDateTimeVN, formatVND, getDateKeyVN, normalizeVietnamese } from '../utils/format';
 import { BillModal } from './BillModal';
 
 export const OrderHistoryView: React.FC = () => {
-  const { orders, settings, currentUser, triggerPrint, reopenPaidOrder, pushToast } = usePOS();
+  const { orders, settings, currentUser, triggerPrint, reopenPaidOrder, deleteOrder, pushToast } = usePOS();
   const [search, setSearch] = useState('');
   const [dateFilter, setDateFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'paid' | 'cancelled'>('all');
   const [viewingOrder, setViewingOrder] = useState<Order | null>(null);
   const [reopenTarget, setReopenTarget] = useState<Order | null>(null);
   const [reopenReason, setReopenReason] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<Order | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const isAdmin = currentUser?.role === 'admin';
 
@@ -183,6 +185,17 @@ export const OrderHistoryView: React.FC = () => {
                               <RotateCcw className="w-4 h-4" />
                             </button>
                           )}
+                          {isAdmin && o.status !== 'open' && (
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(o)}
+                              className="px-2.5 py-2 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                              title="Xóa hóa đơn (Admin)"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Xóa
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -232,6 +245,49 @@ export const OrderHistoryView: React.FC = () => {
                 className="flex-1 min-h-[44px] rounded-xl bg-[#9B1C1C] text-white font-bold cursor-pointer"
               >
                 Mở lại
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div className="w-full max-w-sm rounded-2xl bg-white p-5 space-y-3">
+            <h3 className="text-lg font-bold text-red-800">Xác nhận xóa hóa đơn</h3>
+            <p className="text-sm text-stone-700 leading-relaxed">
+              Bạn sắp xóa hóa đơn <strong className="font-mono">{deleteTarget.code}</strong> với số tiền{' '}
+              <strong className="text-[#9B1C1C] tabular-nums">
+                {formatVND(deleteTarget.total, settings.currency)}
+              </strong>.
+            </p>
+            <p className="text-sm font-bold text-red-700">Không thể khôi phục</p>
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setDeleteTarget(null)}
+                className="flex-1 min-h-[44px] rounded-xl bg-stone-100 font-semibold cursor-pointer disabled:opacity-60"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={async () => {
+                  setDeleting(true);
+                  const res = await deleteOrder(deleteTarget.id);
+                  setDeleting(false);
+                  if (!res.ok) {
+                    pushToast(res.error || 'Xóa hóa đơn thất bại.', 'danger');
+                    return;
+                  }
+                  pushToast(`Đã xóa hóa đơn ${deleteTarget.code}.`, 'success');
+                  setDeleteTarget(null);
+                }}
+                className="flex-1 min-h-[44px] rounded-xl bg-[#9B1C1C] hover:bg-[#7F1D1D] text-white font-bold cursor-pointer disabled:opacity-60"
+              >
+                {deleting ? 'Đang xóa...' : 'Xóa hẳn'}
               </button>
             </div>
           </div>
