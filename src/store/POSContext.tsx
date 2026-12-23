@@ -50,7 +50,6 @@ import {
   DEFAULT_MENU_ITEMS,
   DEFAULT_SETTINGS,
   DEFAULT_TABLES,
-  DRINKS_TOBACCO_CATEGORY_IDS,
   createDefaultStaffUsers,
   ensureStaffUsersWithRecovery,
 } from '../data/seedData';
@@ -231,7 +230,6 @@ interface POSContextValue {
   importBackupJSON: (data: POSBackupData) => Promise<{ ok: boolean; error?: string }>;
   seedSampleBillsForReport: () => Promise<void>;
   clearSampleBills: () => Promise<number>;
-  seedDrinksAndTobacco: () => Promise<{ addedCategories: number; addedItems: number }>;
   resetDemoData: () => Promise<void>;
 }
 
@@ -2596,88 +2594,6 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return samplesToDelete.length;
   }, [commitLocal, syncMode, wsPath, recordAudit, pushToast]);
 
-  // Nạp các danh mục & món Bia, Nước Ngọt, Thuốc Lá còn thiếu (bỏ qua mục trùng id hoặc tên, không ghi đè giá cũ)
-  const seedDrinksAndTobacco = useCallback(async (): Promise<{
-    addedCategories: number;
-    addedItems: number;
-  }> => {
-    const targetCatIds = new Set<string>(DRINKS_TOBACCO_CATEGORY_IDS);
-    const seedCats = DEFAULT_CATEGORIES.filter((c) => targetCatIds.has(c.id));
-    const seedItems = DEFAULT_MENU_ITEMS.filter((m) => targetCatIds.has(m.categoryId));
-
-    let existingCats = [...stateRef.current.categories];
-    let existingItems = [...stateRef.current.menuItems];
-
-    const isCloud = syncMode === 'firebase' && Boolean(auth.currentUser);
-    if (isCloud) {
-      const [catSnap, itemSnap] = await Promise.all([
-        getDocs(collection(db, wsPath('categories'))),
-        getDocs(collection(db, wsPath('menuItems'))),
-      ]);
-      existingCats = catSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Category, 'id'>) }));
-      existingItems = itemSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MenuItem, 'id'>) }));
-    }
-
-    const catById = new Set(existingCats.map((c) => c.id));
-    const catIdByName = new Map(existingCats.map((c) => [c.name.trim().toLowerCase(), c.id]));
-
-    const resolvedCatId = new Map<string, string>();
-    const catsToAdd: Category[] = [];
-    for (const c of seedCats) {
-      const nameKey = c.name.trim().toLowerCase();
-      if (catById.has(c.id)) {
-        resolvedCatId.set(c.id, c.id);
-      } else if (catIdByName.has(nameKey)) {
-        resolvedCatId.set(c.id, catIdByName.get(nameKey)!);
-      } else {
-        catsToAdd.push({ id: c.id, name: c.name, order: c.order });
-        resolvedCatId.set(c.id, c.id);
-        catById.add(c.id);
-        catIdByName.set(nameKey, c.id);
-      }
-    }
-
-    const itemById = new Set(existingItems.map((m) => m.id));
-    const itemByName = new Set(existingItems.map((m) => m.name.trim().toLowerCase()));
-    const itemsToAdd: MenuItem[] = [];
-    for (const m of seedItems) {
-      const nameKey = m.name.trim().toLowerCase();
-      if (itemById.has(m.id) || itemByName.has(nameKey)) continue;
-      itemsToAdd.push({
-        ...m,
-        categoryId: resolvedCatId.get(m.categoryId) || m.categoryId,
-      });
-      itemById.add(m.id);
-      itemByName.add(nameKey);
-    }
-
-    if (catsToAdd.length === 0 && itemsToAdd.length === 0) {
-      pushToast('Tất cả danh mục và món Bia, Nước Ngọt, Thuốc Lá đã có sẵn.', 'info');
-      return { addedCategories: 0, addedItems: 0 };
-    }
-
-    if (isCloud) {
-      const batch = writeBatch(db);
-      for (const c of catsToAdd) {
-        batch.set(doc(db, wsPath('categories'), c.id), stripUndefined({ id: c.id, name: c.name, order: c.order }));
-      }
-      for (const m of itemsToAdd) {
-        batch.set(doc(db, wsPath('menuItems'), m.id), stripUndefined(m));
-      }
-      await batch.commit();
-    }
-
-    commitLocal({
-      categories: [...existingCats, ...catsToAdd],
-      menuItems: [...existingItems, ...itemsToAdd],
-    });
-    pushToast(
-      `Đã nạp ${catsToAdd.length} danh mục và ${itemsToAdd.length} món (Bia, Nước, Thuốc).`,
-      'success',
-    );
-    return { addedCategories: catsToAdd.length, addedItems: itemsToAdd.length };
-  }, [commitLocal, syncMode, wsPath, pushToast]);
-
   // Xóa vĩnh viễn hóa đơn đã đóng (không sao lưu, không soft delete, không ghi auditLogs)
   const deleteOrder = useCallback(
     async (orderId: string): Promise<{ ok: boolean; error?: string }> => {
@@ -2824,7 +2740,6 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       importBackupJSON,
       seedSampleBillsForReport,
       clearSampleBills,
-      seedDrinksAndTobacco,
       resetDemoData,
     }),
     [
@@ -2900,7 +2815,6 @@ export const POSProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       importBackupJSON,
       seedSampleBillsForReport,
       clearSampleBills,
-      seedDrinksAndTobacco,
       resetDemoData,
     ],
   );

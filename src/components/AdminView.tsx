@@ -72,7 +72,6 @@ export const AdminView: React.FC = () => {
     importBackupJSON,
     seedSampleBillsForReport,
     clearSampleBills,
-    seedDrinksAndTobacco,
     resetDemoData,
     pushToast,
   } = usePOS();
@@ -101,7 +100,6 @@ export const AdminView: React.FC = () => {
   const [showAddCategory, setShowAddCategory] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [savingCategory, setSavingCategory] = useState(false);
-  const [seedingDrinks, setSeedingDrinks] = useState(false);
 
   // Quản lý bàn
   const [newTableName, setNewTableName] = useState('');
@@ -380,17 +378,6 @@ export const AdminView: React.FC = () => {
       pushToast(err instanceof Error ? err.message : 'Không thể thêm danh mục.', 'danger');
     } finally {
       setSavingCategory(false);
-    }
-  };
-
-  const handleSeedDrinksAndTobacco = async () => {
-    setSeedingDrinks(true);
-    try {
-      await seedDrinksAndTobacco();
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Không thể nạp danh mục Bia, Nước, Thuốc.', 'danger');
-    } finally {
-      setSeedingDrinks(false);
     }
   };
 
@@ -1017,17 +1004,6 @@ export const AdminView: React.FC = () => {
               ))}
             </select>
             <div className="flex flex-wrap items-center gap-2">
-              {currentUser?.role === 'admin' && (
-                <button
-                  type="button"
-                  disabled={seedingDrinks}
-                  onClick={() => void handleSeedDrinksAndTobacco()}
-                  className="min-h-[42px] px-4 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-60 text-red-950 text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                  {seedingDrinks ? 'Đang nạp...' : 'Nạp Bia, Nước, Thuốc'}
-                </button>
-              )}
               <button
                 type="button"
                 onClick={() => {

@@ -43,8 +43,6 @@ export const DEFAULT_CATEGORIES: Category[] = [
   { id: 'thuoc-la', name: 'Thuốc Lá', order: 19 },
 ];
 
-export const DRINKS_TOBACCO_CATEGORY_IDS = ['bia-ruou', 'nuoc-ngot', 'thuoc-la'] as const;
-
 const HOTPOT_VARIANTS = [
   { label: '150K', price: 150000 },
   { label: '200K', price: 200000 },
